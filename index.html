@@ -91,6 +91,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
+const BUILD='2026.12.06-D';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
@@ -152,6 +153,7 @@ async function boot(){
  if(ST.isSuper)return screenSuper();
  try{ST.cur=await kvGet('currency','');ST.tax=+(await kvGet('tax',0))||0;}catch(e){}
  try{ST.staff=await staffGet(ST.user.username);}catch(e){ST.staff=null;}
+ try{ST.cache.flow=(await kvGet('flow',null))||{submit:true,review:true,accountReview:true,confirm:true};}catch(e){ST.cache.flow={submit:true,review:true,accountReview:true,confirm:true};}
  startPresence();
  screenApp();
 }
@@ -188,6 +190,7 @@ function screenLogin(){
    <div style="text-align:center;margin-top:16px;opacity:.6">
      ${ST.brand.logo?`<img src="${ST.brand.logo}" alt="logo" style="max-height:30px;max-width:150px;object-fit:contain"><br>`:''}
      <span style="font-weight:700;font-size:12px">${esc(ST.brand.name||'Sho3eb ERP')}</span>
+     <div style="font-size:10px;margin-top:3px">إصدار ${BUILD}</div>
    </div></div>`;
   return;
  }
@@ -310,6 +313,7 @@ function screenApp(){
   <div id="side">
    <h1>${ST.brand.logo?`<img src="${ST.brand.logo}" style="max-height:40px;max-width:180px;object-fit:contain">`:'🟢'}</h1>
    <div class="co" style="font-weight:800;color:#fff;font-size:15px">${esc(ST.brand.name||'Sho3eb ERP')}</div>
+   <div style="color:#9fe;opacity:.7;font-size:10px;margin:-4px 0 8px">إصدار ${BUILD}</div>
    ${NAV.map((g,gi)=>{const items=g.items.filter(it=>canSee(it[0]));if(!items.length)return '';const open=items.some(it=>it[0]===(ST.page||'dashboard'));
      return `<div class="navgrp" onclick="toggleGrp(${gi})" data-grp="${gi}">${g.grp} <span class="arr">${open?'▾':'▸'}</span></div>`+
        `<div class="navitems" data-items="${gi}" style="display:${open?'block':'none'}">`+
@@ -602,25 +606,17 @@ function docDrawAtt(){$('#d_attlist').innerHTML=(DOC.att&&DOC.att.length)?`<tabl
 async function docAddFiles(){const fs=$('#d_attf').files;if(!fs.length)return toast('اختر ملفاً');let n=0;for(const f of fs){if(f.size>1200000){toast('ملف كبير (>1MB): '+f.name);continue}const data=await fileToData(f);DOC.att.push({name:f.name,size:f.size,data});n++}if(n)toast('✅ أُضيف '+n+' مرفق');$('#d_attf').value='';docDrawAtt();}
 // ---- action log + workflow ----
 function docLog(action){(DOC.log=DOC.log||[]).push({action,label:DOC_ACTION_LABEL[action]||action,user:(ST.user&&(ST.user.name||ST.user.username))||'',when:nowDate()+' '+nowTime(),at:Date.now()});}
-function docRenderLog(){const st=DOC.status||'draft';const btns=[];
- if(!DOC.id)btns.push('<span class="muted">احفظ السند أولاً لبدء دورة الاعتماد.</span>');
- else{
-  if(st=='draft'&&canDoc('submit'))btns.push(`<button class="btn" onclick="docAdvance('submit')">📤 تقديم للموافقة</button>`);
-  if(st=='submitted'&&canDoc('review'))btns.push(`<button class="btn" onclick="docAdvance('review')">👁️ مراجعة الرئيس</button>`);
-  if(st=='reviewed'&&canDoc('accountReview'))btns.push(`<button class="btn" onclick="docAdvance('accountReview')">🧮 مراجعة الحسابات</button>`);
-  if((st=='accountReviewed'||st=='reviewed')&&canDoc('confirm'))btns.push(`<button class="btn g" onclick="docAdvance('confirm')">✅ تأكيد</button>`);
-  if(st!='draft'&&st!='confirmed'&&(canDoc('review')||canDoc('confirm')))btns.push(`<button class="btn o" onclick="docAdvance('reject')">↩️ إرجاع للتحضير</button>`);
- }
+function docRenderLog(){const st=DOC.status||'draft';const btns=flowBtns(st,!!DOC.id,'docAdvance');
  $('#docbody').innerHTML=`<div class="card"><div class="bar"><b style="flex:1">الحالة الحالية: <span class="pill">${docStatusLabel(st)}</span></b>${btns.join(' ')}</div></div>
   <div class="card" style="overflow:auto"><b>سجل الإجراءات</b><table style="margin-top:6px"><tr><th>#</th><th>الإجراء</th><th>المستخدم</th><th>التاريخ/الوقت</th></tr>
   ${(DOC.log||[]).slice().reverse().map((l,i)=>`<tr><td>${(DOC.log.length-i)}</td><td>${esc(l.label||l.action)}</td><td>${esc(l.user||'')}</td><td class="muted">${esc(l.when||'')}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">لا توجد حركات بعد</td></tr>'}
   </table></div>`;
 }
 async function docAdvance(action){if(!DOC.id)return toast('احفظ السند أولاً');
- const map={submit:'submitted',review:'reviewed',accountReview:'accountReviewed',confirm:'confirmed',reject:'draft'};
- const perm={submit:'submit',review:'review',accountReview:'accountReview',confirm:'confirm',reject:'review'}[action];
- if(!canDoc(perm))return toast('لا تملك صلاحية هذا الإجراء');
- DOC.status=map[action];docLog(action);
+ const step=flowStep(DOC.status||'draft',action);
+ if(!step)return toast('هذا الإجراء غير متاح في هذه المرحلة');
+ if(!step.perm||!canDoc(step.perm))return toast('لا تملك صلاحية هذا الإجراء');
+ DOC.status=step.status;docLog(action);
  const all=await dbList('invoice');const inv=all.find(x=>x._id==DOC.id);if(!inv)return toast('السند غير موجود');
  const data=stripMeta(inv);data.status=DOC.status;data.log=DOC.log;await dbPut('invoice',DOC.id,data);
  toast('✅ '+(DOC_ACTION_LABEL[action]||action));docRenderLog();
@@ -905,26 +901,29 @@ function trTab(t){if($('#tr_note')&&window._trInv)window._trInv.note=$('#tr_note
 const DOC_FLOW=[['draft','مُحضَّر'],['submitted','مُقدَّم'],['reviewed','مُراجَع'],['accountReviewed','مراجعة الحسابات'],['confirmed','مؤكَّد']];
 function docStatusLabel(s){const f=DOC_FLOW.find(x=>x[0]==s);return f?f[1]:'مُحضَّر';}
 const DOC_ACTION_LABEL={create:'إنشاء',edit:'تعديل وحفظ',submit:'تقديم للموافقة',review:'مراجعة الرئيس',accountReview:'مراجعة الحسابات',confirm:'تأكيد',reject:'إرجاع للتحضير'};
+// ---- configurable approval workflow (flexible number of steps) ----
+function FLOW(){return (ST.cache&&ST.cache.flow)||{submit:true,review:true,accountReview:true,confirm:true};}
+function flowChain(){const f=FLOW();const steps=[['submit','submitted','📤 تقديم للموافقة'],['review','reviewed','👁️ مراجعة الرئيس'],['accountReview','accountReviewed','🧮 مراجعة الحسابات'],['confirm','confirmed','✅ تأكيد']];const chain=[{status:'draft'}];steps.forEach(s=>{if(s[0]=='confirm'||f[s[0]])chain.push({status:s[1],perm:s[0],label:s[2]});});return chain;}
+function flowNext(status){const ch=flowChain();let i=ch.findIndex(x=>x.status==status);if(i<0)i=0;if(i>=ch.length-1)return null;return ch[i+1];}
+function flowActions(){return ['create',...flowChain().slice(1).map(x=>x.perm)];}
+function flowBtns(status,hasId,adv){const btns=[];if(!hasId){btns.push('<span class="muted">احفظ السند أولاً لبدء دورة الاعتماد.</span>');return btns;}
+ const nx=flowNext(status);
+ if(nx&&canDoc(nx.perm))btns.push(`<button class="btn ${nx.perm=='confirm'?'g':''}" onclick="${adv}('${nx.perm}')">${nx.label}</button>`);
+ if(status!='draft'&&status!='confirmed'&&(canDoc('review')||canDoc('confirm')))btns.push(`<button class="btn o" onclick="${adv}('reject')">↩️ إرجاع للتحضير</button>`);
+ return btns;}
+function flowStep(status,action){if(action=='reject')return{status:'draft',perm:(canDoc('review')||canDoc('confirm'))?action:null};const nx=flowNext(status);if(!nx||nx.perm!=action)return null;return{status:nx.status,perm:action};}
 function trLog(action){(TR.log=TR.log||[]).push({action,label:DOC_ACTION_LABEL[action]||action,user:(ST.user&&(ST.user.name||ST.user.username))||'',when:nowDate()+' '+nowTime(),at:Date.now()});}
-function trRenderLog(){const st=TR.status||'draft';const btns=[];
- if(!TR.id)btns.push('<span class="muted">احفظ السند أولاً لبدء دورة الاعتماد.</span>');
- else{
-  if(st=='draft'&&canDoc('submit'))btns.push(`<button class="btn" onclick="trAdvance('submit')">📤 تقديم للموافقة</button>`);
-  if(st=='submitted'&&canDoc('review'))btns.push(`<button class="btn" onclick="trAdvance('review')">👁️ مراجعة الرئيس</button>`);
-  if(st=='reviewed'&&canDoc('accountReview'))btns.push(`<button class="btn" onclick="trAdvance('accountReview')">🧮 مراجعة الحسابات</button>`);
-  if((st=='accountReviewed'||st=='reviewed')&&canDoc('confirm'))btns.push(`<button class="btn g" onclick="trAdvance('confirm')">✅ تأكيد</button>`);
-  if(st!='draft'&&st!='confirmed'&&(canDoc('review')||canDoc('confirm')))btns.push(`<button class="btn o" onclick="trAdvance('reject')">↩️ إرجاع للتحضير</button>`);
- }
+function trRenderLog(){const st=TR.status||'draft';const btns=flowBtns(st,!!TR.id,'trAdvance');
  $('#trbody').innerHTML=`<div class="card"><div class="bar"><b style="flex:1">الحالة الحالية: <span class="pill">${docStatusLabel(st)}</span></b>${btns.join(' ')}</div></div>
   <div class="card" style="overflow:auto"><b>سجل الإجراءات</b><table style="margin-top:6px"><tr><th>#</th><th>الإجراء</th><th>المستخدم</th><th>التاريخ/الوقت</th></tr>
   ${(TR.log||[]).slice().reverse().map((l,i)=>`<tr><td>${(TR.log.length-i)}</td><td>${esc(l.label||l.action)}</td><td>${esc(l.user||'')}</td><td class="muted">${esc(l.when||'')}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">لا توجد حركات بعد</td></tr>'}
   </table></div>`;
 }
 async function trAdvance(action){if(!TR.id)return toast('احفظ السند أولاً');
- const map={submit:'submitted',review:'reviewed',accountReview:'accountReviewed',confirm:'confirmed',reject:'draft'};
- const perm={submit:'submit',review:'review',accountReview:'accountReview',confirm:'confirm',reject:'review'}[action];
- if(!canDoc(perm))return toast('لا تملك صلاحية هذا الإجراء');
- TR.status=map[action];trLog(action);
+ const step=flowStep(TR.status||'draft',action);
+ if(!step)return toast('هذا الإجراء غير متاح في هذه المرحلة');
+ if(!step.perm||!canDoc(step.perm))return toast('لا تملك صلاحية هذا الإجراء');
+ TR.status=step.status;trLog(action);
  const all=await dbList('invoice');const inv=all.find(x=>x._id==TR.id);if(!inv)return toast('السند غير موجود');
  const data=stripMeta(inv);data.status=TR.status;data.log=TR.log;await dbPut('invoice',TR.id,data);
  toast('✅ '+(DOC_ACTION_LABEL[action]||action));trRenderLog();
@@ -1083,7 +1082,7 @@ function userEdit(id){const u=(window._users||[]).find(x=>x.id==id)||{username:'
    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:2px">${secs.map(([k,n])=>`<label style="font-size:13px"><input type="checkbox" class="u_sec" value="${k}" ${(selSecs&&selSecs.includes(k))?'checked':''} ${selSecs===null?'disabled':''} style="width:auto"> ${esc(n)}</label>`).join('')}</div>
   </details>
   <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">صلاحية السندات</summary>
-   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px">${DOC_ACTIONS.map(([k,n])=>`<label style="font-size:13px"><input type="checkbox" class="u_dp" value="${k}" ${dp[k]?'checked':''} style="width:auto"> ${esc(n)}</label>`).join('')}</div>
+   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px">${DOC_ACTIONS.filter(([k])=>k=='create'||flowActions().includes(k)).map(([k,n])=>`<label style="font-size:13px"><input type="checkbox" class="u_dp" value="${k}" ${dp[k]?'checked':''} style="width:auto"> ${esc(n)}</label>`).join('')}</div>
   </details>
   <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">صلاحية المستودعات</summary>
    <label style="display:block;font-size:13px"><input type="checkbox" id="u_wissue" ${wh.issue!==false?'checked':''} style="width:auto"> الصرف من المستودع المصدر</label>
@@ -1481,6 +1480,15 @@ PAGES.settings=async function(){
    <p class="muted">يظهر داخل البرنامج وفي شاشة دخول الشركة (حد 400KB).</p>
    <div class="bar"><input type="file" id="co_logo" accept="image/*"><button class="btn" onclick="coLogoSave()">💾 حفظ</button>${ST.company.logo?'<button class="btn r" onclick="coLogoClear()">حذف</button>':''}</div>
    <div style="margin-top:8px">${ST.company.logo?`<img src="${ST.company.logo}" style="max-height:50px;object-fit:contain">`:'<span class="muted">لا يوجد شعار</span>'}</div></div>
+  <div class="card"><b>🔄 دورة اعتماد السندات</b>
+   <p class="muted">فعّل الخطوات المطلوبة لاعتماد السندات. الترتيب: تحضير ← تقديم ← مراجعة الرئيس ← مراجعة الحسابات ← تأكيد. خطوة «التأكيد» إلزامية كخطوة أخيرة، ويمكنك إلغاء أي خطوة وسطية لتقليل عدد مراحل الاعتماد.</p>
+   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px;margin-top:8px">
+    <label style="font-size:13px"><input type="checkbox" id="f_submit" ${FLOW().submit?'checked':''} style="width:auto"> 📤 تقديم للموافقة</label>
+    <label style="font-size:13px"><input type="checkbox" id="f_review" ${FLOW().review?'checked':''} style="width:auto"> 👁️ مراجعة الرئيس</label>
+    <label style="font-size:13px"><input type="checkbox" id="f_accountReview" ${FLOW().accountReview?'checked':''} style="width:auto"> 🧮 مراجعة الحسابات</label>
+    <label style="font-size:13px"><input type="checkbox" checked disabled style="width:auto"> ✅ التأكيد (إلزامي)</label>
+   </div>
+   <button class="btn" style="margin-top:10px" onclick="saveFlow()">💾 حفظ دورة الاعتماد</button></div>
   <div class="card"><b>الخادم (Supabase) — للمزامنة مع تطبيق الهاتف لاحقًا</b>
    <p class="muted">الرابط الحالي: ${esc(ST.url)}</p>
    <p class="muted">تطبيق الهاتف يمكنه الاتصال بنفس المشروع عبر نفس واجهة الدوال (توكن + RPC) لمشاركة البيانات.</p>
@@ -1493,6 +1501,9 @@ async function saveSettings(){const name=$('#s_coname').value.trim();ST.cur=$('#
  if(name&&name!=ST.company.name){try{await rpc('erp_put',{_token:ST.token,_collection:'kv',_id:'__coname',_data:{v:name}});}catch(e){}ST.company.name=name;sessionSave();}
  toast('✅ تم الحفظ');screenApp();
 }
+async function saveFlow(){const f={submit:$('#f_submit').checked,review:$('#f_review').checked,accountReview:$('#f_accountReview').checked,confirm:true};
+ await kvSet('flow',f);ST.cache.flow=f;
+ const n=flowChain().length-1;toast('✅ تم حفظ دورة الاعتماد ('+n+' خطوة)');}
 async function saveBrand(){const g=x=>($('#'+x)?.value||'').trim();
  const b={subtitle:g('b_sub'),phone:g('b_phone'),email:g('b_email'),address:g('b_addr'),website:g('b_web'),taxNo:g('b_tax'),crNo:g('b_cr'),returnPolicy:g('b_ret'),footer:g('b_footer')};
  await kvSet('brand',b);ST.cache.brandco=b;toast('✅ تم حفظ بيانات الشركة والديباجة');}
