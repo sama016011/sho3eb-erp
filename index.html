@@ -38,7 +38,13 @@ tr.sel td{background:#dbeafe}
 #side .co{font-size:12px;color:#8fd6cd;margin:0 10px 12px}
 .nav{display:block;width:100%;text-align:right;background:transparent;color:#cbeee9;border:0;border-radius:10px;padding:9px 12px;font-size:14px;margin-bottom:2px}
 .nav:hover{background:#114d48}.nav.on{background:var(--p);color:#fff;font-weight:700}
-.navgrp{font-size:11px;color:#6fb9b0;margin:12px 10px 4px;font-weight:700}
+.navgrp{font-size:11px;color:#6fb9b0;margin:12px 10px 4px;font-weight:700;cursor:pointer;display:flex;justify-content:space-between;align-items:center;user-select:none}
+.navgrp:hover{color:#bfeee7}.navgrp .arr{font-size:12px}
+#apptop{display:flex;align-items:center;justify-content:space-between;gap:12px;background:linear-gradient(135deg,var(--p),#115e59);color:#fff;padding:10px 18px;border-radius:12px;margin-bottom:14px;box-shadow:0 2px 10px #0002}
+#apptop .apptitle{display:flex;align-items:center;gap:10px;font-size:16px}
+#apptop #clock{font-size:14px;font-weight:700;background:#ffffff22;padding:6px 12px;border-radius:10px;white-space:nowrap}
+.noprint{}
+@media print{#apptop,#side,#top,.noprint{display:none!important}.modal{position:static;background:#fff}.box{box-shadow:none;max-height:none;width:auto}body{background:#fff}}
 #main{flex:1;padding:16px 20px;overflow-x:hidden}
 #top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 #top h2{margin:0;flex:1;font-size:20px}
@@ -272,9 +278,10 @@ const NAV=[
  {grp:'الرئيسية',items:[['dashboard','لوحة المعلومات','📊']]},
  {grp:'المخزون',items:[['products','الأصناف','📦'],['branches','الفروع','🏢'],['transfers','تحويلات الفروع','🔁'],['stockreport','رصيد المخزون','📋']]},
  {grp:'نقاط البيع',items:[['pos','نقطة بيع','🛒'],['posinv','فواتير نقاط البيع','🧾'],['openday','فتح اليومية','🔓'],['dayclose','إغلاق اليومية','🔒'],['posreports','تقارير نقاط البيع','📈']]},
- {grp:'المبيعات',items:[['sales','فواتير البيع','🧾'],['sreturns','مرتجعات البيع','↩️'],['customers','العملاء','👥']]},
- {grp:'المشتريات',items:[['purchases','فواتير الشراء','🛍️'],['suppliers','الموردون','🏭']]},
+ {grp:'المبيعات',items:[['sales','فواتير البيع','🧾'],['quotes','عروض الأسعار','📝'],['sreturns','مرتجعات البيع','↩️'],['customers','العملاء','👥']]},
+ {grp:'المشتريات',items:[['purchases','فواتير الشراء','🛍️'],['porders','طلبات الشراء','📋'],['preturns','مرتجع مشتريات','↪️'],['suppliers','الموردون','🏭']]},
  {grp:'الحسابات',items:[['receipts','سندات القبض','💰'],['payments','سندات الدفع','💸']]},
+ {grp:'أدوات',items:[['prices','قائمة الأسعار','📋'],['import','استيراد','📥']]},
  {grp:'عام',items:[['members','المستخدمون','🔑'],['settings','الإعدادات','⚙️']]},
 ];
 function roleAr(r){return ({owner:'مالك',manager:'مدير',cashier:'كاشير',staff:'موظف'}[r]||r)}
@@ -284,13 +291,25 @@ function screenApp(){
   <div id="side">
    <h1>${(ST.company.logo||ST.brand.logo)?`<img src="${ST.company.logo||ST.brand.logo}" style="max-height:38px;max-width:190px;object-fit:contain">`:'🟢 Sho3eb ERP'}</h1>
    <div class="co">${esc(ST.company.name)} • ${esc(ST.user.name||ST.user.username)} (${roleAr(ST.role)})</div>
-   ${NAV.map(g=>`<div class="navgrp">${g.grp}</div>`+g.items.map(([k,n,e])=>`<button class="nav" id="nav_${k}" onclick="go('${k}')">${e} ${n}</button>`).join('')).join('')}
+   ${NAV.map((g,gi)=>{const open=g.items.some(it=>it[0]===(ST.page||'dashboard'));
+     return `<div class="navgrp" onclick="toggleGrp(${gi})" data-grp="${gi}">${g.grp} <span class="arr">${open?'▾':'▸'}</span></div>`+
+       `<div class="navitems" data-items="${gi}" style="display:${open?'block':'none'}">`+
+       g.items.map(([k,n,e])=>`<button class="nav" id="nav_${k}" onclick="go('${k}')">${e} ${n}</button>`).join('')+`</div>`;}).join('')}
    <div style="margin-top:14px"><button class="btn o s" style="width:100%" onclick="logout()">تسجيل الخروج</button></div>
   </div>
-  <div id="main"><div id="top"></div><div id="body"></div></div>
+  <div id="main">
+   <div id="apptop">
+    <div class="apptitle">${(ST.company.logo||ST.brand.logo)?`<img src="${ST.company.logo||ST.brand.logo}" style="max-height:30px;max-width:150px;object-fit:contain">`:''}<b>${esc(ST.company.name||ST.brand.name||'Sho3eb ERP')}</b></div>
+    <div id="clock"></div>
+   </div>
+   <div id="top"></div><div id="body"></div>
+  </div>
  </div>`;
+ startClock();
  go(ST.page||'dashboard');
 }
+function toggleGrp(gi){const el=document.querySelector(`[data-items="${gi}"]`);if(!el)return;const open=el.style.display!=='none';el.style.display=open?'none':'block';const a=document.querySelector(`[data-grp="${gi}"] .arr`);if(a)a.textContent=open?'▸':'▾';}
+function startClock(){const upd=()=>{const el=document.getElementById('clock');if(!el)return;const n=new Date();el.textContent=n.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'  •  '+n.toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit',second:'2-digit'});};upd();if(window._clockT)clearInterval(window._clockT);window._clockT=setInterval(upd,1000);}
 function go(p){ST.page=p;document.querySelectorAll('.nav').forEach(n=>n.classList.remove('on'));const nv=$('#nav_'+p);if(nv)nv.classList.add('on');
  const f=PAGES[p];if(f)f().catch(e=>{$('#body').innerHTML=`<div class="card"><b class="low">تعذّر التحميل:</b> ${esc(e.message)}</div>`;if(/AUTH|انتهت/.test(e.message)){sessionClear();setTimeout(boot,900)}});}
 function page(title,actions,html){$('#top').innerHTML=`<h2>${title}</h2>${actions||''}`;$('#body').innerHTML=html;}
@@ -318,7 +337,7 @@ PAGES.dashboard=async function(){
    </table></div>`);
 }
 function kpi(k,v,cls){return `<div class="kpi"><div class="k">${k}</div><div class="v ${cls||''}">${v}</div></div>`}
-function typeAr(t){return ({SALE:'بيع',POS:'نقاط بيع',SRETURN:'مرتجع بيع',PURCHASE:'شراء',TRANSFER:'تحويل'}[t]||t)}
+function typeAr(t){return ({SALE:'بيع',POS:'نقاط بيع',SRETURN:'مرتجع بيع',PURCHASE:'شراء',TRANSFER:'تحويل',QUOTE:'عرض سعر',QORDER:'طلب شراء',PRETURN:'مرتجع شراء'}[t]||t)}
 
 // ---------- Products ----------
 PAGES.products=async function(){
@@ -420,10 +439,16 @@ const DOCS={
  SALE:    {label:'فاتورة بيع',   party:'CUSTOMER', stock:-1, cost:false},
  PURCHASE:{label:'فاتورة شراء',  party:'SUPPLIER', stock:+1, cost:true},
  SRETURN: {label:'مرتجع بيع',    party:'CUSTOMER', stock:+1, cost:false},
+ QUOTE:   {label:'عرض سعر',      party:'CUSTOMER', stock:0,  cost:false, noMoney:true},
+ QORDER:  {label:'طلب شراء',     party:'SUPPLIER', stock:0,  cost:false, noMoney:true},
+ PRETURN: {label:'مرتجع مشتريات',party:'SUPPLIER', stock:-1, cost:false},
 };
 PAGES.sales   =async function(){ await invoiceList('SALE','🧾 فواتير البيع'); }
 PAGES.purchases=async function(){ await invoiceList('PURCHASE','🛍️ فواتير الشراء'); }
 PAGES.sreturns=async function(){ await invoiceList('SRETURN','↩️ مرتجعات البيع'); }
+PAGES.preturns=async function(){ await invoiceList('PRETURN','↪️ مرتجع مشتريات'); }
+PAGES.quotes  =async function(){ await invoiceList('QUOTE','📝 عروض الأسعار'); }
+PAGES.porders =async function(){ await invoiceList('QORDER','📋 طلبات الشراء'); }
 PAGES.posinv  =async function(){ await invoiceList('POS','🧾 فواتير نقاط البيع'); }
 
 async function invoiceList(type,title){
@@ -432,7 +457,7 @@ async function invoiceList(type,title){
  const editable=!!DOCS[type];
  const act=(editable?`<button class="btn" onclick="openDoc('${type}')">➕ ${DOCS[type].label} جديد</button> `:'')+`<button class="btn o" onclick="window.print()">🖨️ طباعة</button>`;
  page(title,act,`
-  <div class="card" style="overflow:auto"><table><tr><th>الرقم</th><th>التاريخ</th><th>الموقع</th><th>${type=='PURCHASE'?'المورد':'العميل'}</th><th>الإجمالي</th><th>المدفوع</th><th></th></tr>
+  <div class="card" style="overflow:auto"><table><tr><th>الرقم</th><th>التاريخ</th><th>الموقع</th><th>${(DOCS[type]&&DOCS[type].party=='SUPPLIER')?'المورد':'العميل'}</th><th>الإجمالي</th><th>المدفوع</th><th></th></tr>
   ${invs.map(i=>`<tr><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.branchId))}</td><td>${esc(i.partyName||(type=='POS'?'عميل نقاط بيع':'—'))}</td><td>${m(i.total)}</td><td>${m(i.paid)}</td>
    <td><button class="btn o s" onclick='invView("${i._id}")'>👁️</button> ${editable?`<button class="btn o s" onclick='openDoc("${type}","${i._id}")'>✏️</button>`:''} <button class="btn r s" onclick="invDel('${i._id}','${type}')">🗑️</button></td></tr>`).join('')||`<tr><td colspan="7" class="muted">لا توجد فواتير</td></tr>`}
   </table><p class="muted">${invs.length} فاتورة • الإجمالي ${m(invs.reduce((s,i)=>s+(+i.total||0),0))}</p></div>`);
@@ -474,7 +499,7 @@ async function openDoc(type,id){
   </div>`);
  docRows();docCalc();
 }
-function listPageFor(t){return ({SALE:'sales',PURCHASE:'purchases',SRETURN:'sreturns'}[t]||'sales');}
+function listPageFor(t){return ({SALE:'sales',PURCHASE:'purchases',SRETURN:'sreturns',QUOTE:'quotes',QORDER:'porders',PRETURN:'preturns'}[t]||'sales');}
 function docSuggest(){const q=($('#d_q').value||'').trim().toLowerCase();const box=$('#d_sug');if(!box)return;
  if(!q){box.innerHTML='';return;}
  const l=(window._docProds||[]).filter(p=>(p.name||'').toLowerCase().includes(q)||(p.sku||'').toLowerCase().includes(q)).slice(0,24);
@@ -519,13 +544,23 @@ async function docSave(){const cfg=DOCS[DOC.type];if(!DOC.items.length)return to
  toast('✅ تم حفظ الفاتورة '+no);go(listPageFor(DOC.type));
 }
 async function invView(id){const invs=await dbList('invoice');const i=invs.find(x=>x._id==id);if(!i)return;
- openM(`<h3>${esc(i.no)} — ${typeAr(i.type)}</h3>
+ const br=await coBrand();const logo=ST.company.logo||ST.brand.logo;
+ const head=`<div style="text-align:center;border-bottom:2px solid var(--p);padding-bottom:8px;margin-bottom:10px">
+   ${logo?`<img src="${logo}" style="max-height:60px;object-fit:contain"><br>`:''}
+   <b style="font-size:20px">${esc(ST.company.name||'')}</b>${br.subtitle?`<div class="muted">${esc(br.subtitle)}</div>`:''}
+   <div class="muted" style="font-size:12px">${[br.phone,br.address,br.email,br.website].filter(Boolean).map(esc).join(' • ')}</div>
+   <div class="muted" style="font-size:12px">${[br.taxNo?('ر.ض: '+esc(br.taxNo)):'',br.crNo?('س.ت: '+esc(br.crNo)):''].filter(Boolean).join(' • ')}</div>
+  </div>`;
+ const foot=`${(i.type=='SALE'&&br.returnPolicy)?`<p class="muted" style="margin-top:8px;border-top:1px dashed var(--bd);padding-top:6px">${esc(br.returnPolicy)}</p>`:''}
+   ${br.footer?`<p style="text-align:center;margin-top:6px;font-weight:600">${esc(br.footer)}</p>`:''}`;
+ openM(`${head}<h3 style="margin:4px 0">${esc(i.no)} — ${typeAr(i.type)}</h3>
   <p class="muted">${esc(dstr(i.date))} • ${esc(branchName(i.branchId))} • ${esc(i.partyName||(i.type=='POS'?'عميل نقاط بيع':'—'))}${i.cashier?(' • '+esc(i.cashier)):''}</p>
   <table><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr>
   ${(i.items||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${n2(x.qty)}</td><td>${m(x.price)}</td><td>${m(x.qty*x.price)}</td></tr>`).join('')}</table>
   <div style="text-align:left;margin-top:10px">المجموع: ${m(i.subtotal||i.total)} • خصم: ${m(i.discount||0)} • ضريبة: ${m(i.tax||0)}<br><b>الإجمالي: ${m(i.total)}</b> • المدفوع: ${m(i.paid)}</div>
   ${i.note?`<p class="muted">📝 ${esc(i.note)}</p>`:''}
-  <div class="bar" style="margin-top:12px"><button class="btn" onclick="window.print()">🖨️ طباعة</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
+  ${foot}
+  <div class="bar noprint" style="margin-top:12px"><button class="btn" onclick="window.print()">🖨️ طباعة</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
 }
 async function invDel(id,type){if(!confirm('حذف الفاتورة؟ (سيُعاد تعديل المخزون)'))return;
  const cfg=DOCS[type]||{stock:0};const invs=await dbList('invoice');const i=invs.find(x=>x._id==id);
@@ -534,7 +569,7 @@ async function invDel(id,type){if(!confirm('حذف الفاتورة؟ (سيُع�
 
 // per-branch serial for POS, global for others
 async function nextNo(type,branchId){const invs=await dbList('invoice');
- const pfx=({SALE:'S',POS:'POS',SRETURN:'SR',PURCHASE:'P',TRANSFER:'TR'}[type]||type);
+ const pfx=({SALE:'S',POS:'POS',SRETURN:'SR',PURCHASE:'P',TRANSFER:'TR',QUOTE:'Q',QORDER:'PO',PRETURN:'PR'}[type]||type);
  if(type=='POS'){const bs=ST.cache.branch||await dbList('branch');ST.cache.branch=bs;const code=branchId?((bs.find(b=>b._id==branchId)||{}).code||'F'):'';
    const n=invs.filter(i=>i.type=='POS'&&(i.branchId||'')==(branchId||'')).length+1;
    return pfx+(code?('-'+code):'')+'-'+String(n).padStart(4,'0');}
@@ -805,8 +840,70 @@ async function userDel(id,uname){if(!confirm('حذف المستخدم '+uname+'�
 }
 
 // ---------- Settings ----------
+// ================= قائمة الأسعار =================
+PAGES.prices=async function(){
+ const prods=(await dbList('product')).filter(p=>p.active!==false&&!p.raw);
+ const br=await coBrand();
+ page('📋 قائمة الأسعار','<button class="btn o" onclick="window.print()">🖨️ طباعة / PDF</button>',`
+  <div class="card">
+   <div style="text-align:center;margin-bottom:12px">${(ST.company.logo||ST.brand.logo)?`<img src="${ST.company.logo||ST.brand.logo}" style="max-height:60px;object-fit:contain"><br>`:''}
+     <b style="font-size:20px">${esc(ST.company.name||'')}</b>${br.subtitle?`<div class="muted">${esc(br.subtitle)}</div>`:''}
+     <div style="font-size:14px;font-weight:700;margin-top:4px">قائمة الأسعار</div></div>
+   <table><tr><th>#</th><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>السعر</th></tr>
+   ${prods.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p.name)}</td><td>${esc(p.category||'')}</td><td>${esc(p.unit||'')}</td><td><b>${m(p.price)}</b></td></tr>`).join('')||'<tr><td colspan="5" class="muted">لا توجد أصناف</td></tr>'}
+   </table><p class="muted">${prods.length} صنف</p></div>`);
+}
+
+// ================= الاستيراد (CSV) =================
+PAGES.import=async function(){
+ page('📥 استيراد','',`
+  <div class="card"><b>استيراد من ملف CSV</b>
+   <p class="muted">صدّر ملفك من Excel بصيغة CSV (UTF-8)، ثم اختره هنا. يتعرّف البرنامج على الأعمدة من عناوينها.</p>
+   <div class="bar" style="margin-top:8px">
+     <select id="im_what"><option value="product">📦 الأصناف</option><option value="customer">👥 العملاء</option><option value="supplier">🏭 الموردون</option></select>
+     <input type="file" id="im_file" accept=".csv,.txt">
+     <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="im_upd" checked> تحديث الموجود</label>
+     <button class="btn" onclick="importRun()">📥 استيراد</button>
+   </div>
+   <p class="muted">أعمدة الأصناف: الاسم، السعر، التكلفة، الوحدة، التصنيف، الكود، الرصيد.<br>أعمدة العملاء/الموردين: الاسم، الهاتف، الكود، الرصيد.</p>
+   <div id="im_res" style="margin-top:8px"></div></div>`);
+}
+function csvParse(txt){txt=txt.replace(/^﻿/,'');const rows=[];let row=[],cur='',q=false;
+ for(let i=0;i<txt.length;i++){const c=txt[i];
+  if(q){if(c=='"'){if(txt[i+1]=='"'){cur+='"';i++}else q=false}else cur+=c}
+  else{if(c=='"')q=true;else if(c==','){row.push(cur);cur=''}else if(c=='\n'){row.push(cur);rows.push(row);row=[];cur=''}else if(c=='\r'){}else cur+=c}}
+ if(cur!==''||row.length){row.push(cur);rows.push(row)}
+ return rows.filter(r=>r.some(x=>(x||'').trim()!==''));}
+function colIdx(headers,names){for(let i=0;i<headers.length;i++){const h=(headers[i]||'').trim().toLowerCase();if(names.some(n=>h==n||h.includes(n)))return i}return -1}
+async function importRun(){const what=$('#im_what').value;const upd=$('#im_upd').checked;const f=$('#im_file').files[0];const res=$('#im_res');
+ if(!f)return toast('اختر ملفًا');res.innerHTML='⏳ جارٍ الاستيراد…';
+ let rows;try{rows=csvParse(await f.text())}catch(e){res.innerHTML='<b class="low">تعذّر قراءة الملف</b>';return}
+ if(rows.length<2){res.innerHTML='<b class="low">الملف فارغ أو بلا بيانات</b>';return}
+ const H=rows[0];let added=0,updated=0,skipped=0;
+ if(what=='product'){const iN=colIdx(H,['الاسم','الصنف','name']),iP=colIdx(H,['السعر','price']),iC=colIdx(H,['التكلفة','cost']),iU=colIdx(H,['الوحدة','unit']),iCat=colIdx(H,['التصنيف','الفئة','category']),iSku=colIdx(H,['الكود','الباركود','sku','code']),iQ=colIdx(H,['الرصيد','الكمية','stock','qty']);
+  if(iN<0){res.innerHTML='<b class="low">لم يُعثر على عمود «الاسم»</b>';return}
+  const existing=await dbList('product');
+  for(let r=1;r<rows.length;r++){const row=rows[r];const name=(row[iN]||'').trim();if(!name){skipped++;continue}
+   const sku=iSku>=0?(row[iSku]||'').trim():'';const match=upd?existing.find(p=>(sku&&p.sku==sku)||p.name==name):null;
+   const data=Object.assign({},match||{},{name,price:iP>=0?+row[iP]||0:(match?match.price:0),cost:iC>=0?+row[iC]||0:(match?match.cost:0),unit:iU>=0?(row[iU]||'').trim():(match?match.unit:''),category:iCat>=0?(row[iCat]||'').trim():(match?match.category:''),sku,stock:iQ>=0?+row[iQ]||0:(match?match.stock:0),track:match?match.track!==false:true,active:true});
+   await dbPut('product',match?match._id:null,stripMeta(data));match?updated++:added++;}
+ }else{const type=what=='supplier'?'SUPPLIER':'CUSTOMER';const iN=colIdx(H,['الاسم','name']),iPh=colIdx(H,['الهاتف','الجوال','phone']),iCode=colIdx(H,['الكود','code']),iB=colIdx(H,['الرصيد','balance']);
+  if(iN<0){res.innerHTML='<b class="low">لم يُعثر على عمود «الاسم»</b>';return}
+  const existing=(await dbList('party')).filter(p=>p.type==type);
+  for(let r=1;r<rows.length;r++){const row=rows[r];const name=(row[iN]||'').trim();if(!name){skipped++;continue}
+   const phone=iPh>=0?(row[iPh]||'').trim():'';const match=upd?existing.find(p=>p.name==name||(phone&&p.phone==phone)):null;
+   const data=Object.assign({},match||{},{name,phone,code:iCode>=0?(row[iCode]||'').trim():(match?match.code:''),balance:iB>=0?+row[iB]||0:(match?match.balance:0),type,active:true});
+   await dbPut('party',match?match._id:null,stripMeta(data));match?updated++:added++;}
+ }
+ res.innerHTML=`<b class="ok">✅ أُضيف ${added} • حُدِّث ${updated} • تُخطّي ${skipped}</b>`;toast('✅ تم الاستيراد');
+}
+
+// letterhead/company data (الديباجة)
+async function coBrand(){if(ST.cache.brandco)return ST.cache.brandco;const b=(await kvGet('brand',{}))||{};ST.cache.brandco=b;return b;}
+
 PAGES.settings=async function(){
  const cur=await kvGet('currency','');const tax=+(await kvGet('tax',0))||0;ST.cur=cur;ST.tax=tax;
+ const br=(await kvGet('brand',{}))||{};ST.cache.brandco=br;
  page('⚙️ الإعدادات','',`
   <div class="card"><b>الشركة</b>
    <div class="grid2" style="margin-top:8px">
@@ -815,6 +912,20 @@ PAGES.settings=async function(){
     <div><label>نسبة الضريبة %</label><input id="s_tax" type="number" step="any" value="${tax}"></div>
    </div>
    <button class="btn" style="margin-top:10px" onclick="saveSettings()">💾 حفظ</button></div>
+  <div class="card"><b>🧾 بيانات الشركة وترويسة الفواتير (الديباجة)</b>
+   <p class="muted">تظهر أعلى وأسفل الفواتير وقائمة الأسعار عند الطباعة.</p>
+   <div class="grid2" style="margin-top:8px">
+    <div style="grid-column:1/3"><label>وصف / شعار نصي</label><input id="b_sub" value="${esc(br.subtitle||'')}"></div>
+    <div><label>الهاتف</label><input id="b_phone" value="${esc(br.phone||'')}"></div>
+    <div><label>البريد الإلكتروني</label><input id="b_email" value="${esc(br.email||'')}"></div>
+    <div style="grid-column:1/3"><label>العنوان</label><input id="b_addr" value="${esc(br.address||'')}"></div>
+    <div><label>الموقع الإلكتروني</label><input id="b_web" value="${esc(br.website||'')}"></div>
+    <div><label>الرقم الضريبي</label><input id="b_tax" value="${esc(br.taxNo||'')}"></div>
+    <div><label>السجل التجاري</label><input id="b_cr" value="${esc(br.crNo||'')}"></div>
+    <div style="grid-column:1/3"><label>سياسة الاسترجاع (أسفل فواتير البيع)</label><textarea id="b_ret" rows="2" style="width:100%">${esc(br.returnPolicy||'')}</textarea></div>
+    <div style="grid-column:1/3"><label>تذييل الفواتير (شكر / ملاحظة)</label><input id="b_footer" value="${esc(br.footer||'')}"></div>
+   </div>
+   <button class="btn" style="margin-top:10px" onclick="saveBrand()">💾 حفظ الديباجة</button></div>
   <div class="card"><b>🔗 رابط الشركة</b>
    <div class="bar" style="margin-top:6px"><input id="co_link" value="${esc(location.origin+location.pathname+'?c='+encodeURIComponent(ST.company.link||ST.company.id))}" readonly style="flex:1" onclick="this.select()"><button class="btn o" onclick="scCopy($('#co_link').value)">📋 نسخ</button></div>
    <p class="muted">أرسله لمستخدمي الشركة — يفتح شاشة دخول الشركة مباشرة (بدون خيار إنشاء شركة).</p></div>
@@ -834,6 +945,9 @@ async function saveSettings(){const name=$('#s_coname').value.trim();ST.cur=$('#
  if(name&&name!=ST.company.name){try{await rpc('erp_put',{_token:ST.token,_collection:'kv',_id:'__coname',_data:{v:name}});}catch(e){}ST.company.name=name;sessionSave();}
  toast('✅ تم الحفظ');screenApp();
 }
+async function saveBrand(){const g=x=>($('#'+x)?.value||'').trim();
+ const b={subtitle:g('b_sub'),phone:g('b_phone'),email:g('b_email'),address:g('b_addr'),website:g('b_web'),taxNo:g('b_tax'),crNo:g('b_cr'),returnPolicy:g('b_ret'),footer:g('b_footer')};
+ await kvSet('brand',b);ST.cache.brandco=b;toast('✅ تم حفظ بيانات الشركة والديباجة');}
 async function coLogoSave(){const f=$('#co_logo').files[0];if(!f)return toast('اختر صورة');if(f.size>400000)return toast('الصورة كبيرة (الحد 400KB)');
  const d=await fileToData(f);try{await rpc('erp_company_logo_set',{_token:ST.token,_logo:d});ST.company.logo=d;sessionSave();toast('✅ تم حفظ الشعار');go('settings');}catch(e){toast(e.message)}}
 async function coLogoClear(){try{await rpc('erp_company_logo_set',{_token:ST.token,_logo:''});ST.company.logo='';sessionSave();toast('تم الحذف');go('settings');}catch(e){toast(e.message)}}
