@@ -53,10 +53,10 @@ tr.sel td{background:#dbeafe}
 #top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 #top h2{margin:0;flex:1;font-size:20px}
 .pill{background:var(--bg2);border-radius:20px;padding:4px 12px;font-size:12px}
-#trtabs,#dtabs{margin-bottom:-1px;gap:4px;position:relative;z-index:1}
-#trtabs button,#dtabs button{border-radius:12px 12px 0 0}
-#trtabs button.on,#dtabs button.on{background:#fff;border:1px solid var(--bd);border-bottom-color:#fff;color:var(--p);font-weight:800}
-#trbody>.card:first-child,#docbody>.card:first-child{border-top-right-radius:0}
+#trtabs,#dtabs,#cotabs{margin-bottom:-1px;gap:4px;position:relative;z-index:1}
+#trtabs button,#dtabs button,#cotabs button{border-radius:12px 12px 0 0}
+#trtabs button.on,#dtabs button.on,#cotabs button.on{background:#fff;border:1px solid var(--bd);border-bottom-color:#fff;color:var(--p);font-weight:800}
+#trbody>.card:first-child,#docbody>.card:first-child,#cobody>.card:first-child{border-top-right-radius:0}
 .center{max-width:430px;margin:7vh auto;padding:0 16px}
 .logo{font-size:30px;font-weight:900;color:var(--p);text-align:center;letter-spacing:1px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 18px;border-radius:12px;z-index:9999;font-size:14px;box-shadow:0 4px 20px #0004}
@@ -91,7 +91,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.06-J';
+const BUILD='2026.12.07-K';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
@@ -130,23 +130,27 @@ async function kvSet(k,v){return dbPut('kv',k,{v});}
 function stripMeta(o){const c=Object.assign({},o);delete c._id;delete c._updated;return c;}
 // ---- staff profiles / permissions / presence ----
 async function staffGet(username){try{const rows=await dbList('staff');return rows.find(r=>r._id==username)||null;}catch(e){return null;}}
-function canSee(key){if(ST.role=='owner'||ST.role=='manager')return true;if(key=='settings')return false;const s=ST.staff&&ST.staff.sections;if(!s||!Array.isArray(s)||!s.length||s.includes('*'))return true;return s.includes(key);}
+function canSee(key){if(ST.role=='owner'||ST.role=='manager')return true;if(key=='settings')return false;const s=ST.perm&&ST.perm.sections;if(!s||!Array.isArray(s)||!s.length||s.includes('*'))return true;return s.includes(key);}
+// central permission config → effective perms for one user (merging their rows + job template)
+function computePerm(cfg,username,job){cfg=cfg||{};let sections=(cfg.sections&&cfg.sections[username])?cfg.sections[username].slice():null;const docs={},wh={};
+ const addDoc=(t,st)=>{(docs[t]=docs[t]||{})[st]=true;};
+ const addWh=(t,st,br)=>{const o=wh[t]=wh[t]||{source:[],target:[]};(o[st]=o[st]||[]).push(br||'*');};
+ (cfg.docs||[]).forEach(r=>{if(r.user==username)addDoc(r.type,r.stage);});
+ (cfg.wh||[]).forEach(r=>{if(r.user==username)addWh(r.type,r.stage,r.branch);});
+ const jt=job&&cfg.jobs&&cfg.jobs[job];
+ if(jt){if(jt.sections&&jt.sections.length){sections=[...new Set([...(sections&&!sections.includes('*')?sections:[]),...jt.sections])];}
+  (jt.docs||[]).forEach(d=>addDoc(d.type,d.stage));(jt.wh||[]).forEach(w=>addWh(w.type,w.stage,w.branch));}
+ return {sections,docs,wh};}
 const DOC_SECTION={SALE:'sales',PURCHASE:'purchases',SRETURN:'sreturns',QUOTE:'quotes',QORDER:'porders',PRETURN:'preturns',POSRETURN:'posreturns',TRANSFER:'transfers'};
 function docLabel(t){return (typeof DOCS!=='undefined'&&DOCS[t]&&DOCS[t].label)||(t=='TRANSFER'?'تحويل بين الفروع':t);}
 function secListOf(st){return (st&&Array.isArray(st.sections))?st.sections:null;}
 function docTypesForUser(st){const secs=secListOf(st);return Object.keys(DOC_SECTION).filter(t=>!secs||secs.includes('*')||secs.includes(DOC_SECTION[t])).map(t=>[t,docLabel(t)]);}
-// per-document-type workflow permission (backward compatible with old flat docPerms)
-function canDoc(action,type){if(ST.role=='owner'||ST.role=='manager')return true;const d=ST.staff&&ST.staff.docPerms;if(!d)return action=='create';
- const isNew=Object.values(d).some(v=>v&&typeof v=='object');
- if(isNew){const t=type&&d[type];return !!(t&&t[action]);}
- return !!d[action];}
-// warehouse branch permission per doc-type + stage (source/target); backward compatible with old 'warehouses'
-function whBranch(type,stage,bid){if(ST.role=='owner'||ST.role=='manager')return true;const st=ST.staff;if(!st)return true;
- const w=st.wh;if(w&&w[type]&&Array.isArray(w[type][stage])){const arr=w[type][stage];return arr.includes('*')||arr.includes(bid);}
- const ow=st.warehouses;if(!ow)return true; // nothing configured => allow
- if(stage=='source'&&ow.issue===false)return false; if(stage=='target'&&ow.add===false)return false;
- if(!ow.branches||ow.branches=='all'||!Array.isArray(ow.branches)||!ow.branches.length)return true; return ow.branches.includes(bid);}
-function allowedBranches(type,stage){if(ST.role=='owner'||ST.role=='manager')return null;const w=ST.staff&&ST.staff.wh;if(w&&w[type]&&Array.isArray(w[type][stage])){const arr=w[type][stage];if(arr.includes('*'))return null;return arr;}return null;}
+// per-document-type workflow permission (central config via ST.perm)
+function canDoc(action,type){if(ST.role=='owner'||ST.role=='manager')return true;const d=ST.perm&&ST.perm.docs;if(!d)return false;const t=d[type];return !!(t&&t[action]);}
+// warehouse branch permission per doc-type + stage (source/target) — only restricts when configured
+function whBranch(type,stage,bid){if(ST.role=='owner'||ST.role=='manager')return true;const w=ST.perm&&ST.perm.wh;const arr=w&&w[type]&&w[type][stage];if(!arr||!arr.length)return true;return arr.includes('*')||arr.includes(bid);}
+function allowedBranches(type,stage){if(ST.role=='owner'||ST.role=='manager')return null;const w=ST.perm&&ST.perm.wh;const arr=w&&w[type]&&w[type][stage];if(!arr||!arr.length)return null;if(arr.includes('*'))return null;return arr;}
+function whStages(type){if(type=='TRANSFER')return{source:true,target:true};const cfg=(typeof DOCS!=='undefined')&&DOCS[type];if(!cfg)return{source:true,target:false};if(cfg.stock>0)return{source:false,target:true};if(cfg.stock<0)return{source:true,target:false};return{source:true,target:false};}
 function startPresence(){if(!ST.user||ST.isSuper)return;const ping=async()=>{try{await dbPut('presence',ST.user.username,{name:ST.user.name||ST.user.username,at:Date.now()});}catch(e){}};ping();if(window._presT)clearInterval(window._presT);window._presT=setInterval(ping,60000);}
 function allSectionList(){const out=[];(typeof NAV!=='undefined'?NAV:[]).forEach(g=>g.items.forEach(([k,n])=>{if(k!='members'&&k!='settings'&&k!='dashboard')out.push([k,n]);}));return out;}
 const DOC_ACTIONS=[['create','إنشاء/تحضير'],['submit','تقديم للموافقة'],['review','مراجعة (الرئيس)'],['accountReview','مراجعة الحسابات'],['confirm','التأكيد (المدير)']];
@@ -167,6 +171,8 @@ async function boot(){
  try{ST.cur=await kvGet('currency','');ST.tax=+(await kvGet('tax',0))||0;}catch(e){}
  try{ST.staff=await staffGet(ST.user.username);}catch(e){ST.staff=null;}
  try{ST.cache.flow=(await kvGet('flow',null))||{submit:true,review:true,accountReview:true,confirm:true};}catch(e){ST.cache.flow={submit:true,review:true,accountReview:true,confirm:true};}
+ try{ST.permcfg=(await kvGet('permcfg',null))||{sections:{},docs:[],wh:[],jobs:{}};}catch(e){ST.permcfg={sections:{},docs:[],wh:[],jobs:{}};}
+ ST.perm=computePerm(ST.permcfg,ST.user.username,ST.staff&&ST.staff.job);
  startPresence();
  screenApp();
 }
@@ -460,7 +466,7 @@ async function brSave(id){const name=$('#b_name').value.trim();if(!name)return t
 }
 async function brDel(id){if(!confirm('حذف الفرع؟'))return;await dbDel('branch',id);toast('🗑️ تم');PAGES.branches();}
 function branchName(id){const bs=ST.cache.branch||window._branches||[];return id?((bs.find(b=>b._id==id)||{}).name||id):'الرئيسي';}
-function branchOptions(sel,allowed){const bs=(ST.cache.branch||window._branches||[]).filter(b=>!allowed||allowed.includes(b._id));const main=(!allowed||allowed.includes(''))?`<option value="">الفرع الرئيسي</option>`:'';return main+bs.map(b=>`<option value="${b._id}" ${sel==b._id?'selected':''}>${esc(b.name)}</option>`).join('');}
+function branchOptions(sel,allowed){const bs=(ST.cache.branch||window._branches||[]).filter(b=>!allowed||allowed.includes(b._id));return `<option value="">— اختر الفرع —</option>`+bs.map(b=>`<option value="${b._id}" ${sel==b._id?'selected':''}>${esc(b.name)}</option>`).join('');}
 
 // ---------- Parties (customers / suppliers) ----------
 function partyPage(kind){ // kind: CUSTOMER | SUPPLIER
@@ -569,6 +575,7 @@ function docTab(t){if($('#d_note')&&window._docInv)window._docInv.note=$('#d_not
 function docRenderItems(){const cfg=DOCS[DOC.type];const iv=window._docInv||{};
  $('#docbody').innerHTML=`<div class="card"><div class="bar"><input id="d_q" placeholder="🔍 أضف صنفًا بالاسم أو الباركود ثم Enter" onkeydown="if(event.key=='Enter')docScan()" oninput="docSuggest()" style="flex:1"><button class="btn" title="إضافة الصنف" onclick="docScan()">➕</button><button class="btn o" title="إضافة سطر فارغ" onclick="docAddEmpty()">⊞</button><button class="btn o" title="تصدير إلى Excel" onclick="docExportRows()">📤</button><button class="btn o" title="استيراد من Excel" onclick="docImport()">📥</button><button class="btn o" title="تنزيل نموذج Excel" onclick="docTemplate()">🧾</button></div>
    <div id="d_sug" class="plist" style="margin-top:8px;max-height:24vh"></div>
+   <input id="d_filter" placeholder="🔍 بحث في الأصناف المضافة" value="${esc(DOC._q||'')}" oninput="DOC._q=this.value;docRows()" style="margin-top:10px;width:100%">
    <div style="overflow:auto;margin-top:10px"><table><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th></th></tr><tbody id="d_rows"></tbody></table></div></div>
   <div class="card"><div class="grid3">
     <div><label>الخصم</label><input id="d_disc" type="number" step="any" value="${+iv.discount||0}" oninput="docCalc()"></div>
@@ -593,13 +600,13 @@ function docAdd(id){const p=(window._docProds||[]).find(x=>x._id==id);if(!p)retu
  if(ex)ex.qty++;else{const empty=DOC.items.find(c=>!c.productId&&!c.name);const row={productId:id,name:p.name,qty:1,price:+(DOC.type=='PURCHASE'?p.cost:p.price)||0,cost:+p.cost||0,taxable:p.taxable!==false};if(empty)Object.assign(empty,row);else DOC.items.push(row);}
  $('#d_q').value='';$('#d_sug').innerHTML='';docRows();docCalc();}
 function docPick(i,v){const p=(window._docProds||[]).find(x=>x.name==v);if(p){DOC.items[i].productId=p._id;DOC.items[i].name=p.name;DOC.items[i].price=+(DOC.type=='PURCHASE'?p.cost:p.price)||0;DOC.items[i].cost=+p.cost||0;DOC.items[i].taxable=p.taxable!==false;}else{DOC.items[i].name=v;DOC.items[i].productId='';}docRows();docCalc();}
-function docRows(){const b=$('#d_rows');if(!b)return;
- const rows=DOC.items.map((c,i)=>`<tr>
+function docRows(){const b=$('#d_rows');if(!b)return;const q=(DOC._q||'').trim().toLowerCase();
+ const rows=DOC.items.map((c,i)=>({c,i})).filter(({c})=>!q||(c.name||'').toLowerCase().includes(q)||(c.sku||'').toLowerCase().includes(q)).map(({c,i})=>`<tr>
   <td><input list="d_pl" value="${esc(c.name)}" style="width:100%;min-width:130px" onchange="docPick(${i},this.value)"></td>
   <td><input type="number" step="any" value="${c.qty}" style="width:70px" onchange="DOC.items[${i}].qty=+this.value||0;docCalc()"></td>
   <td><input type="number" step="any" value="${c.price}" style="width:90px" onchange="DOC.items[${i}].price=+this.value||0;docCalc()"></td>
   <td id="d_rt${i}">${m(c.qty*c.price)}</td>
-  <td><button class="btn r s" onclick="DOC.items.splice(${i},1);docRows();docCalc()">×</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">لا أصناف — أضف من الأعلى</td></tr>';
+  <td><button class="btn r s" onclick="DOC.items.splice(${i},1);docRows();docCalc()">×</button></td></tr>`).join('')||`<tr><td colspan="5" class="muted">${q?'لا نتائج للبحث':'لا أصناف — أضف من الأعلى'}</td></tr>`;
  b.innerHTML=rows+`<datalist id="d_pl">${(window._docProds||[]).map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`;
 }
 function docCalc(){let sub=0,taxbase=0;DOC.items.forEach((c,i)=>{const lt=(+c.qty||0)*(+c.price||0);sub+=lt;if(c.taxable)taxbase+=lt;const el=$('#d_rt'+i);if(el)el.textContent=m(lt)});
@@ -900,7 +907,7 @@ function trFill(it,p){it.productId=p._id;it.name=p.name;it.sku=p.sku||'';it.cost
 function trBranchNet(prodId,transfers){const net={};transfers.forEach(t=>{(t.items||[]).forEach(it=>{if(it.productId!=prodId)return;const q=+it.qty||0;if(t.fromBranch)net[t.fromBranch]=(net[t.fromBranch]||0)-q;if(t.toBranch)net[t.toBranch]=(net[t.toBranch]||0)+q;});});return net;}
 function trSrcBal(prodId,baseStock,branchId,transfers){if(branchId==='__none__'||branchId==null)return null;const net=trBranchNet(prodId,transfers);if(branchId==='')return baseStock-Object.values(net).reduce((a,b)=>a+b,0);return net[branchId]||0;}
 function trRecalcSrc(){const from=$('#tr_from')?$('#tr_from').value:'__none__';(TR.items||[]).forEach(it=>{if(it.productId){const p=(window._trProds||[]).find(x=>x._id==it.productId);it.srcStock=trSrcBal(it.productId,p?+p.stock||0:0,from,window._trAll||[]);}else it.srcStock=null;});}
-function branchOptReq(sel,allowed){const bs=(ST.cache.branch||window._branches||[]).filter(b=>!allowed||allowed.includes(b._id));const main=(!allowed||allowed.includes(''))?`<option value="" ${sel===''?'selected':''}>الفرع الرئيسي</option>`:'';return `<option value="__none__" ${(sel==='__none__'||sel==null)?'selected':''}>— اختر الفرع —</option>`+main+bs.map(b=>`<option value="${b._id}" ${sel==b._id?'selected':''}>${esc(b.name)}</option>`).join('');}
+function branchOptReq(sel,allowed){const bs=(ST.cache.branch||window._branches||[]).filter(b=>!allowed||allowed.includes(b._id));return `<option value="__none__" ${(sel==='__none__'||sel==null||sel==='')?'selected':''}>— اختر الفرع —</option>`+bs.map(b=>`<option value="${b._id}" ${sel==b._id?'selected':''}>${esc(b.name)}</option>`).join('');}
 async function trOpen(id,keep){if(!keep)window._trSwitch=null;const prods=await dbList('product');window._docProds=prods.filter(p=>p.active!==false);window._trProds=prods;const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
  const allInv=await dbList('invoice');window._trAll=allInv.filter(i=>i.type=='TRANSFER'&&i._id!=id);
  let inv={no:'',date:today(),fromBranch:'__none__',toBranch:'__none__',items:[],note:'',att:[]};
@@ -961,6 +968,7 @@ async function trAdvance(action){if(!TR.id)return toast('احفظ السند أ�
 function trRenderItems(){
  $('#trbody').innerHTML=`<div class="card"><div class="bar"><input id="tr_q" placeholder="🔍 امسح الباركود أو ابحث ثم Enter" onkeydown="if(event.key=='Enter')trScan()" oninput="trSuggest()" style="flex:1"><button class="btn" title="إضافة الصنف" onclick="trScan()">➕</button><button class="btn o" title="إضافة سطر فارغ" onclick="trAddEmpty()">⊞</button><button class="btn o" title="تصدير إلى Excel" onclick="trExportRows()">📤</button><button class="btn o" title="استيراد من Excel" onclick="trImport()">📥</button><button class="btn o" title="تنزيل نموذج Excel" onclick="trTemplate()">🧾</button></div>
    <div id="tr_sug" class="plist" style="margin-top:8px;max-height:24vh"></div>
+   <input id="tr_filter" placeholder="🔍 بحث في الأصناف المضافة" value="${esc(TR._q||'')}" oninput="TR._q=this.value;trRows()" style="margin-top:10px;width:100%">
    <div style="overflow:auto;margin-top:10px"><table><tr><th>الصنف</th><th>الكمية</th><th>الكمية المستلمة</th><th>رصيد الفرع المصدر</th><th>التكلفة</th><th>إجمالي التكلفة</th><th>الضريبة %</th><th>الإجمالي بالضريبة</th><th></th></tr><tbody id="tr_rows"></tbody></table></div>
    <label style="margin-top:8px">ملاحظة</label><input id="tr_note" value="${esc((window._trInv||{}).note||'')}">
   </div>
@@ -975,8 +983,8 @@ function trScan(){const q=($('#tr_q').value||'').trim();if(!q)return;const p=(wi
 function trAdd(id){const p=(window._docProds||[]).find(x=>x._id==id);if(!p)return;const ex=TR.items.find(c=>c.productId==id);if(ex){ex.qty++;ex.received=ex.qty;}else{const empty=TR.items.find(c=>!c.productId&&!c.name);const row=empty||trEmptyRow();trFill(row,p);row.qty=1;row.received=1;if(!empty)TR.items.push(row);}$('#tr_q').value='';$('#tr_sug').innerHTML='';trRecalcSrc();trRows();}
 function trPick(i,v){const p=(window._trProds||[]).find(x=>x.name==v);if(p)trFill(TR.items[i],p);else{TR.items[i].name=v;TR.items[i].productId='';}trRecalcSrc();trRows();}
 function trQty(i,v){v=+v||0;const it=TR.items[i];if(it.srcStock!=null&&v>it.srcStock){v=it.srcStock;toast('الكمية تتجاوز رصيد الفرع المصدر ('+n2(it.srcStock)+')');}const sync=(it.received==it.qty);it.qty=v;if(sync)it.received=v;trRows();}
-function trRows(){const b=$('#tr_rows');if(!b)return;
- b.innerHTML=TR.items.map((c,i)=>{const line=(+c.qty||0)*(+c.cost||0);const lineWithTax=line*(1+(+c.taxPct||0)/100);const over=c.srcStock!=null&&(+c.qty||0)>c.srcStock;return `<tr>
+function trRows(){const b=$('#tr_rows');if(!b)return;const q=(TR._q||'').trim().toLowerCase();
+ b.innerHTML=TR.items.map((c,i)=>({c,i})).filter(({c})=>!q||(c.name||'').toLowerCase().includes(q)||(c.sku||'').toLowerCase().includes(q)).map(({c,i})=>{const line=(+c.qty||0)*(+c.cost||0);const lineWithTax=line*(1+(+c.taxPct||0)/100);const over=c.srcStock!=null&&(+c.qty||0)>c.srcStock;return `<tr>
   <td><input list="tr_pl" value="${esc(c.name)}" style="width:100%;min-width:140px" onchange="trPick(${i},this.value)"></td>
   <td><input type="number" step="any" value="${c.qty}" style="width:70px${over?';border:1px solid var(--red)':''}" onchange="trQty(${i},this.value)"></td>
   <td><input type="number" step="any" value="${c.received==null?c.qty:c.received}" style="width:80px" onchange="TR.items[${i}].received=+this.value||0"></td>
@@ -1076,19 +1084,38 @@ async function nextVoucherNo(kind){const vs=await dbList('voucher');const pfx=ki
 let MEMV='home';
 function memGo(v){MEMV=v;PAGES.members();}
 function memBack(){return '<button class="btn o" onclick="memGo(\'home\')">↩️ رجوع</button>';}
-function memUserSel(sel){const users=window._users||[];return `<div class="card"><label>المستخدم</label><select onchange="window._memUser=this.value;window._memWhType='';PAGES.members()">${users.map(u=>`<option value="${esc(u.username)}" ${u.username==sel?'selected':''}>${esc(u.username)}${u.name?(' — '+esc(u.name)):''} (${roleAr(u.role)})</option>`).join('')||'<option>لا يوجد مستخدمون</option>'}</select></div>`;}
-function memCurUser(){const users=window._users||[];const u=users.find(x=>x.username==window._memUser)||users[0];return u?u.username:'';}
+const DOC_STAGES=[['create','محضر (إنشاء/تحضير)'],['submit','مقدم (تقديم للموافقة)'],['review','مراجع (مراجعة الرئيس)'],['accountReview','مراجعة الحسابات'],['confirm','مؤكد (التأكيد)']];
+function stageLabel(s){const x=DOC_STAGES.find(a=>a[0]==s);return x?x[1]:s;}
+function allDocTypes(){return Object.keys(DOC_SECTION).map(t=>[t,docLabel(t)]);}
+function userOpts(sel){return (window._users||[]).map(u=>`<option value="${esc(u.username)}" ${u.username==sel?'selected':''}>${esc(u.username)}${u.name?(' — '+esc(u.name)):''}</option>`).join('');}
+function pUser(un){const u=(window._users||[]).find(x=>x.username==un);return u?(u.name||u.username):un;}
+function jobNames(){return Object.keys((window._pc&&window._pc.jobs)||{});}
+function secName(k){for(const g of NAV)for(const it of g.items)if(it[0]==k)return it[1];return k;}
+async function permSave(){await kvSet('permcfg',window._pc);ST.permcfg=window._pc;}
 async function staffLoad(username){const rows=await dbList('staff');const r=rows.find(x=>x._id==username);return r?stripMeta(r):{};}
 async function staffPatch(username,patch){const cur=await staffLoad(username);await dbPut('staff',username,Object.assign(cur,patch));}
+// grouped sections (menu-like): group select-all + children
+function secGroupsHtml(sel){const all=!sel||sel.includes('*');
+ return `<label style="display:block;margin:6px 0;font-weight:700"><input type="checkbox" id="sg_all" ${all?'checked':''} onchange="secAllToggle(this.checked)" style="width:auto"> كل الأقسام</label>`+
+  NAV.map((g,gi)=>{const items=g.items.filter(it=>it[0]!='dashboard');if(!items.length)return '';const grpChecked=!all&&items.every(it=>sel&&sel.includes(it[0]));
+   return `<div class="card" style="padding:8px 10px;margin:6px 0"><label style="font-weight:700"><input type="checkbox" class="secgrp" ${grpChecked?'checked':''} onchange="secGrpToggle(${gi},this.checked)" ${all?'disabled':''} style="width:auto"> ${esc(g.grp)}</label>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:3px;margin-top:4px">${items.map(it=>`<label style="font-size:13px"><input type="checkbox" class="secg g${gi}" value="${it[0]}" ${(!all&&sel&&sel.includes(it[0]))?'checked':''} ${all?'disabled':''} style="width:auto"> ${esc(it[1])}</label>`).join('')}</div></div>`;}).join('');
+}
+function secAllToggle(on){document.querySelectorAll('.secg,.secgrp').forEach(c=>{c.disabled=on;});}
+function secGrpToggle(gi,on){document.querySelectorAll('.secg.g'+gi).forEach(c=>{c.checked=on;});}
+function getCheckedSections(){if($('#sg_all')&&$('#sg_all').checked)return ['*'];return [...document.querySelectorAll('.secg:checked')].map(c=>c.value);}
 
 PAGES.members=async function(){
  const [list,staff,pres]=await Promise.all([rpc('erp_users_list',{_token:ST.token}),dbList('staff'),dbList('presence')]);
  window._users=list||[];const sm={};(staff||[]).forEach(s=>sm[s._id]=s);window._staffMap=sm;
  try{ST.cache.branch=await dbList('branch');window._branches=ST.cache.branch;}catch(e){}
  const now=Date.now();const online={};(pres||[]).forEach(p=>{if(now-(p.at||0)<120000)online[p._id]=true;});window._online=online;
+ window._pc=(await kvGet('permcfg',null))||{sections:{},docs:[],wh:[],jobs:{}};
+ if(!window._pc.sections)window._pc.sections={};if(!window._pc.docs)window._pc.docs=[];if(!window._pc.wh)window._pc.wh=[];if(!window._pc.jobs)window._pc.jobs={};
  const admin=ST.role=='owner'||ST.role=='manager';
  if(!admin)return page('🔑 المستخدمون','',`<div class="card"><p class="muted">لا تملك صلاحية إدارة المستخدمين.</p></div>`);
  if(MEMV=='add')return memAdd();
+ if(MEMV=='job')return memJob();
  if(MEMV=='secperm')return memSecPerm();
  if(MEMV=='docperm')return memDocPerm();
  if(MEMV=='whperm')return memWhPerm();
@@ -1099,10 +1126,11 @@ function memHome(){
  const card=(ico,title,desc,v)=>`<div class="card" style="cursor:pointer" onclick="memGo('${v}')"><b style="font-size:15px">${ico} ${title}</b><p class="muted" style="margin:4px 0 0">${desc}</p></div>`;
  page('🔑 المستخدمون','',`
   <div class="card"><b>🔗 رابط البرنامج (أرسله لكل المستخدمين)</b><div class="bar" style="margin-top:6px"><input id="u_link" value="${esc(link)}" readonly style="flex:1" onclick="this.select()"><button class="btn o" onclick="copyLink()">📋 نسخ</button></div></div>
-  ${card('➕','إضافة مستخدم','إضافة وتعديل المستخدمين: الاسم، كلمة المرور، الهاتف، الإيميل، الوظيفة، البصمة، الحالة ومباشر الآن — بدون صلاحيات.','add')}
-  ${card('🧩','صلاحيات الأقسام','اختر المستخدم وحدِّد الأقسام الظاهرة له (كلها أو بعضها).','secperm')}
-  ${card('📝','صلاحيات السندات','اختر المستخدم ثم حدِّد صلاحياته لكل نوع سند — وتظهر فقط السندات التابعة لأقسامه المسموحة.','docperm')}
-  ${card('🏬','صلاحية المستودعات','اختر المستخدم ونوع السند، وحدِّد المستودع المصدر (الصرف) والهدف (الاستلام) مثل سندات التحويل.','whperm')}`);
+  ${card('➕','إضافة مستخدم','إضافة وتعديل المستخدمين وربط كل مستخدم بوظيفة — بدون صلاحيات هنا.','add')}
+  ${card('🧰','قالب الوظيفة','حدِّد صلاحيات لكل وظيفة؛ وعند ربط الوظيفة بمستخدم تُطبَّق صلاحياتها تلقائيًا.','job')}
+  ${card('🧩','صلاحيات الأقسام','اختر المستخدم وحدِّد الأقسام الظاهرة له: قسمًا كاملًا بضغطة أو أجزاءً منه.','secperm')}
+  ${card('📝','صلاحيات السندات','حسب نوع السند: اختر النوع ثم المرحلة/الحالة ثم المستخدم القائم عليها.','docperm')}
+  ${card('🏬','صلاحية المستودعات','حسب نوع السند: المستودع المصدر/الهدف يُفعَّل حسب السند ثم المستخدم.','whperm')}`);
 }
 function memAdd(){
  const sm=window._staffMap||{};const online=window._online||{};
@@ -1120,7 +1148,7 @@ function userEdit(id){const u=(window._users||[]).find(x=>x.id==id)||{username:'
    <div><label>رقم المستخدم</label><input id="u_no" value="${esc(nextNo)}" readonly style="background:var(--bg2)"></div>
    <div><label>اسم المستخدم (للدخول)</label><input id="u_username" value="${esc(u.username)}" autocomplete="off"></div>
    <div><label>الاسم الظاهر</label><input id="u_name" value="${esc(u.name||'')}"></div>
-   <div><label>الوظيفة</label><input id="u_job" value="${esc(s.job||'')}"></div>
+   <div><label>الوظيفة (قالب صلاحيات)</label><input id="u_job" list="joblist" value="${esc(s.job||'')}"><datalist id="joblist">${jobNames().map(j=>`<option value="${esc(j)}">`).join('')}</datalist></div>
    <div><label>الهاتف</label><input id="u_phone" value="${esc(s.phone||'')}"></div>
    <div><label>الإيميل</label><input id="u_email" value="${esc(s.email||'')}"></div>
    <div><label>كلمة المرور ${id?'(فارغة = إبقاء)':''}</label><div class="bar"><input id="u_pass" type="password" style="flex:1" autocomplete="new-password"><button class="btn o" type="button" onclick="pwToggle('u_pass',this)">👁️</button></div></div>
@@ -1128,7 +1156,7 @@ function userEdit(id){const u=(window._users||[]).find(x=>x.id==id)||{username:'
    ${isOwner?'':`<div><label>الحالة</label><select id="u_active"><option value="1" ${u.active?'selected':''}>نشط</option><option value="0" ${!u.active?'selected':''}>موقوف</option></select></div>`}
    <div><label style="font-size:13px"><input type="checkbox" id="u_fp" ${s.fp?'checked':''} style="width:auto"> إتاحة الدخول بالبصمة</label></div>
   </div>
-  <p class="muted" style="margin-top:8px">الصلاحيات تُضبط من أقسام: صلاحيات الأقسام / السندات / المستودعات.</p>
+  <p class="muted" style="margin-top:8px">ربط الوظيفة يطبّق قالب صلاحياتها تلقائيًا. وتُضبط الصلاحيات التفصيلية من أقسام: الأقسام / السندات / المستودعات.</p>
   <div class="bar" style="margin-top:12px"><button class="btn g" onclick="userSave('${id||''}','${isOwner?1:0}','${esc(u.username)}')">💾 حفظ</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);
 }
 async function userSave(id,isOwner,oldUsername){const username=$('#u_username').value.trim();const name=$('#u_name').value.trim();const pass=$('#u_pass').value;
@@ -1143,45 +1171,75 @@ async function userSave(id,isOwner,oldUsername){const username=$('#u_username').
 async function userDel(id,uname){if(!confirm('حذف المستخدم '+uname+'؟'))return;
  try{await rpc('erp_user_delete',{_token:ST.token,_id:id});await dbDel('staff',uname).catch(()=>{});toast('🗑️ تم');MEMV='add';PAGES.members();}catch(e){toast(e.message)}
 }
-// ---- صلاحيات الأقسام ----
-function memSecPerm(){const sel=memCurUser();const st=(window._staffMap||{})[sel]||{};const secs=allSectionList();
- const selSecs=secListOf(st);const all=selSecs===null||selSecs.includes('*');
- page('🧩 صلاحيات الأقسام',memBack(),`${memUserSel(sel)}
-  <div class="card"><b>الأقسام الظاهرة للمستخدم</b>
-   <label style="display:block;margin:8px 0"><input type="checkbox" id="sp_all" ${all?'checked':''} onchange="document.querySelectorAll('.sp_s').forEach(c=>c.disabled=this.checked)" style="width:auto"> كل الأقسام</label>
-   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:3px">${secs.map(([k,n])=>`<label style="font-size:13px"><input type="checkbox" class="sp_s" value="${k}" ${(!all&&selSecs&&selSecs.includes(k))?'checked':''} ${all?'disabled':''} style="width:auto"> ${esc(n)}</label>`).join('')}</div>
-   <button class="btn g" style="margin-top:12px" onclick="secPermSave('${esc(sel)}')">💾 حفظ صلاحيات الأقسام</button></div>`);
+// ================= قالب الوظيفة =================
+function memJob(){const jobs=jobNames();const job=window._memJob||jobs[0]||'';const jt=(window._pc.jobs[job])||{sections:[],docs:[],wh:[]};
+ page('🧰 قالب الوظيفة',memBack(),`
+  <div class="card"><div class="bar"><select onchange="window._memJob=this.value;PAGES.members()" style="flex:1"><option value="">— اختر وظيفة —</option>${jobs.map(j=>`<option ${j==job?'selected':''}>${esc(j)}</option>`).join('')}</select><input id="job_new" placeholder="اسم وظيفة جديدة" style="flex:1"><button class="btn" onclick="jobAdd()">➕ إنشاء</button></div></div>
+  ${job?`<div class="card"><b>أقسام الوظيفة</b>${secGroupsHtml(jt.sections&&jt.sections.length?jt.sections:[])}</div>
+  <div class="card" style="overflow:auto"><b>صلاحيات السندات للوظيفة</b><table style="margin-top:6px"><tr><th>نوع السند</th>${DOC_STAGES.map(s=>`<th>${esc(s[1].split(' ')[0])}</th>`).join('')}</tr>
+   ${allDocTypes().map(([t,l])=>`<tr><td><b>${esc(l)}</b></td>${DOC_STAGES.map(s=>`<td style="text-align:center"><input type="checkbox" class="jd_${t}" value="${s[0]}" ${(jt.docs||[]).some(d=>d.type==t&&d.stage==s[0])?'checked':''} style="width:auto"></td>`).join('')}</tr>`).join('')}</table></div>
+  <div class="card" style="overflow:auto"><b>صلاحية المستودعات للوظيفة (كل الفروع)</b><table style="margin-top:6px"><tr><th>نوع السند</th><th>المصدر</th><th>الهدف</th></tr>
+   ${allDocTypes().map(([t,l])=>{const s=whStages(t);return `<tr><td><b>${esc(l)}</b></td><td style="text-align:center">${s.source?`<input type="checkbox" class="jw_${t}" value="source" ${(jt.wh||[]).some(w=>w.type==t&&w.stage=='source')?'checked':''} style="width:auto">`:'—'}</td><td style="text-align:center">${s.target?`<input type="checkbox" class="jw_${t}" value="target" ${(jt.wh||[]).some(w=>w.type==t&&w.stage=='target')?'checked':''} style="width:auto">`:'—'}</td></tr>`}).join('')}</table></div>
+  <div class="bar"><button class="btn g" onclick="jobSave('${esc(job)}')">💾 حفظ قالب الوظيفة</button><button class="btn r" onclick="jobDel('${esc(job)}')">🗑️ حذف الوظيفة</button></div>`:`<p class="card muted">اختر وظيفة موجودة أو أنشئ وظيفة جديدة ثم حدِّد صلاحياتها.</p>`}`);
 }
-async function secPermSave(sel){if(!sel)return toast('اختر مستخدماً');const all=$('#sp_all').checked;const sections=all?['*']:[...document.querySelectorAll('.sp_s:checked')].map(c=>c.value);await staffPatch(sel,{sections});toast('✅ تم حفظ صلاحيات الأقسام');}
-// ---- صلاحيات السندات ----
-function memDocPerm(){const sel=memCurUser();const st=(window._staffMap||{})[sel]||{};const types=docTypesForUser(st);
- const dpRaw=st.docPerms||{};const isNew=Object.values(dpRaw).some(v=>v&&typeof v=='object');const dp=isNew?dpRaw:{};
- const acts=[['create','إنشاء/تحضير'],...flowChain().slice(1).map(x=>[x.perm,x.label])];
- page('📝 صلاحيات السندات',memBack(),`${memUserSel(sel)}
-  <div class="card" style="overflow:auto">${types.length?`<p class="muted">تظهر فقط السندات التابعة لأقسام المستخدم المسموحة. حدِّد صلاحياته في كل نوع سند.</p>
-   <table style="margin-top:6px"><tr><th>نوع السند</th>${acts.map(a=>`<th>${esc(a[1])}</th>`).join('')}</tr>
-   ${types.map(([t,lbl])=>`<tr><td><b>${esc(lbl)}</b></td>${acts.map(a=>`<td style="text-align:center"><input type="checkbox" class="dp_${t}" value="${a[0]}" ${(dp[t]&&dp[t][a[0]])?'checked':''} style="width:auto"></td>`).join('')}</tr>`).join('')}
-   </table><button class="btn g" style="margin-top:12px" onclick="docPermSave('${esc(sel)}')">💾 حفظ صلاحيات السندات</button>`:`<p class="muted">لا توجد أقسام سندات مسموحة لهذا المستخدم. فعّل الأقسام أولاً من «صلاحيات الأقسام».</p>`}</div>`);
+async function jobAdd(){const n=($('#job_new').value||'').trim();if(!n)return toast('اكتب اسم الوظيفة');if(!window._pc.jobs[n])window._pc.jobs[n]={sections:[],docs:[],wh:[]};window._memJob=n;await permSave();toast('✅ تم إنشاء الوظيفة');PAGES.members();}
+async function jobSave(job){if(!job)return;const sections=getCheckedSections();const docs=[];const wh=[];
+ allDocTypes().forEach(([t])=>{[...document.querySelectorAll('.jd_'+t+':checked')].forEach(c=>docs.push({type:t,stage:c.value}));[...document.querySelectorAll('.jw_'+t+':checked')].forEach(c=>wh.push({type:t,stage:c.value,branch:'*'}));});
+ window._pc.jobs[job]={sections,docs,wh};await permSave();toast('✅ تم حفظ قالب الوظيفة');PAGES.members();}
+async function jobDel(job){if(!confirm('حذف الوظيفة '+job+'؟'))return;delete window._pc.jobs[job];await permSave();window._memJob='';toast('🗑️ تم');PAGES.members();}
+// ================= صلاحيات الأقسام =================
+function memSecPerm(){const sel=window._memUser||((window._users[0]||{}).username)||'';const cur=(window._pc.sections||{})[sel]||null;
+ page('🧩 صلاحيات الأقسام',memBack(),`
+  <div class="card"><label>المستخدم</label><select onchange="window._memUser=this.value;PAGES.members()">${userOpts(sel)||'<option>لا يوجد مستخدمون</option>'}</select></div>
+  <div class="card"><b>الأقسام الظاهرة للمستخدم</b>${secGroupsHtml(cur)}<button class="btn g" style="margin-top:10px" onclick="secPermSave('${esc(sel)}')">💾 حفظ</button></div>
+  ${permTableSections()}`);
 }
-async function docPermSave(sel){if(!sel)return toast('اختر مستخدماً');const st=(window._staffMap||{})[sel]||{};const types=docTypesForUser(st);const docPerms={};
- types.forEach(([t])=>{const acts=[...document.querySelectorAll('.dp_'+t+':checked')].map(c=>c.value);if(acts.length){const o={};acts.forEach(a=>o[a]=true);docPerms[t]=o;}});
- await staffPatch(sel,{docPerms});toast('✅ تم حفظ صلاحيات السندات');}
-// ---- صلاحية المستودعات ----
-function memWhPerm(){const sel=memCurUser();const st=(window._staffMap||{})[sel]||{};const types=docTypesForUser(st);
- const ty=(window._memWhType&&types.some(x=>x[0]==window._memWhType))?window._memWhType:(types[0]&&types[0][0]||'');
- const bs=ST.cache.branch||window._branches||[];const wh=(st.wh&&st.wh[ty])||{};const isTr=ty=='TRANSFER';
- const srcAll=!Array.isArray(wh.source);const tgtAll=!Array.isArray(wh.target);
- const branchBox=(cls,arr,allId)=>`<label style="display:block;margin:6px 0"><input type="checkbox" id="${allId}" ${(allId=='wp_sall'?srcAll:tgtAll)?'checked':''} onchange="document.querySelectorAll('.${cls}').forEach(c=>c.disabled=this.checked)" style="width:auto"> كل الفروع</label><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:3px">${bs.map(b=>`<label style="font-size:13px"><input type="checkbox" class="${cls}" value="${b._id}" ${(Array.isArray(arr)&&arr.includes(b._id))?'checked':''} ${(allId=='wp_sall'?srcAll:tgtAll)?'disabled':''} style="width:auto"> ${esc(b.name)}</label>`).join('')}</div>`;
- page('🏬 صلاحية المستودعات',memBack(),`${memUserSel(sel)}
-  <div class="card"><label>نوع السند</label><select onchange="window._memWhType=this.value;PAGES.members()">${types.map(([t,l])=>`<option value="${t}" ${t==ty?'selected':''}>${esc(l)}</option>`).join('')||'<option>—</option>'}</select></div>
-  ${ty?`<div class="card"><b>المستودع المصدر (الصرف / الإصدار)</b>${branchBox('wp_src',wh.source,'wp_sall')}
-   ${isTr?`<hr style="margin:12px 0;border:none;border-top:1px solid var(--bd)"><b>المستودع الهدف (الاستلام / اعتماد التحويل)</b><p class="muted" style="margin:2px 0">اعتماد الاستلام يكون فقط لمستخدم مُنح صلاحية هذا المستودع الهدف.</p>${branchBox('wp_tgt',wh.target,'wp_tall')}`:''}
-   <button class="btn g" style="margin-top:12px" onclick="whPermSave('${esc(sel)}','${ty}',${isTr})">💾 حفظ صلاحية المستودعات</button></div>`:`<p class="card muted">لا توجد أنواع سندات مسموحة لهذا المستخدم.</p>`}`);
+async function secPermSave(sel){if(!sel)return toast('اختر مستخدماً');const secs=getCheckedSections();if(!secs.length)return toast('اختر قسمًا واحدًا على الأقل');window._pc.sections[sel]=secs;await permSave();toast('✅ تم حفظ صلاحيات الأقسام');PAGES.members();}
+function permTableSections(){const rows=Object.entries(window._pc.sections||{});if(!rows.length)return '';
+ return `<div class="card" style="overflow:auto"><b>المستخدمون المضاف لهم صلاحيات أقسام</b><table style="margin-top:6px"><tr><th>المستخدم</th><th>الأقسام</th><th></th></tr>
+ ${rows.map(([u,arr])=>`<tr><td><b>${esc(pUser(u))}</b></td><td>${arr.includes('*')?'كل الأقسام':esc(arr.map(k=>secName(k)).join('، '))}</td><td><button class="btn o s" title="تعديل" onclick="window._memUser='${esc(u)}';PAGES.members()">✏️</button> <button class="btn r s" title="حذف" onclick="secPermDel('${esc(u)}')">🗑️</button></td></tr>`).join('')}</table></div>`;
 }
-async function whPermSave(sel,ty,isTr){if(!sel||!ty)return toast('اختر مستخدماً ونوع سند');
- const srcAll=$('#wp_sall').checked;const source=srcAll?['*']:[...document.querySelectorAll('.wp_src:checked')].map(c=>c.value);
- const entry={source};if(isTr){const tAll=$('#wp_tall').checked;entry.target=tAll?['*']:[...document.querySelectorAll('.wp_tgt:checked')].map(c=>c.value);}
- const st=await staffLoad(sel);const w=st.wh||{};w[ty]=entry;await staffPatch(sel,{wh:w});toast('✅ تم حفظ صلاحية المستودعات');}
+async function secPermDel(u){delete window._pc.sections[u];await permSave();toast('🗑️ تم');PAGES.members();}
+// ================= صلاحيات السندات (حسب نوع السند) =================
+function memDocPerm(){const ty=window._memDocType||'SALE';
+ page('📝 صلاحيات السندات',memBack(),`
+  <div class="card"><div class="grid3">
+   <div><label>نوع السند</label><select onchange="window._memDocType=this.value;PAGES.members()">${allDocTypes().map(([t,l])=>`<option value="${t}" ${t==ty?'selected':''}>${esc(l)}</option>`).join('')}</select></div>
+   <div><label>المرحلة / الحالة</label><select id="dp_stage">${DOC_STAGES.map(([s,l])=>`<option value="${s}">${esc(l)}</option>`).join('')}</select></div>
+   <div><label>المستخدم القائم عليها</label><select id="dp_user"><option value="">— اختر —</option>${userOpts('')}</select></div>
+  </div><button class="btn g" style="margin-top:10px" onclick="docPermAdd('${ty}')">➕ إضافة الصلاحية</button></div>
+  ${permTableDocs(ty)}`);
+}
+async function docPermAdd(ty){const stage=$('#dp_stage').value;const user=$('#dp_user').value;if(!user)return toast('اختر المستخدم');
+ if(window._pc.docs.some(r=>r.type==ty&&r.stage==stage&&r.user==user))return toast('هذه الصلاحية مضافة مسبقًا لهذا المستخدم');
+ window._pc.docs.push({type:ty,stage,user});await permSave();toast('✅ تم إضافة الصلاحية');PAGES.members();}
+function permTableDocs(ty){const rows=window._pc.docs.map((r,i)=>({r,i})).filter(({r})=>r.type==ty);
+ return `<div class="card" style="overflow:auto"><b>صلاحيات سند: ${esc(docLabel(ty))}</b><table style="margin-top:6px"><tr><th>المرحلة / الحالة</th><th>المستخدم القائم عليها</th><th></th></tr>
+ ${rows.map(({r,i})=>`<tr><td>${esc(stageLabel(r.stage))}</td><td><b>${esc(pUser(r.user))}</b></td><td><button class="btn r s" title="حذف" onclick="docPermDel(${i})">🗑️</button></td></tr>`).join('')||'<tr><td colspan="3" class="muted">لا توجد صلاحيات لهذا السند بعد</td></tr>'}</table></div>`;
+}
+async function docPermDel(i){window._pc.docs.splice(i,1);await permSave();toast('🗑️ تم');PAGES.members();}
+// ================= صلاحية المستودعات (حسب نوع السند) =================
+function memWhPerm(){const ty=window._memWhType||'TRANSFER';const st=whStages(ty);const bs=ST.cache.branch||window._branches||[];
+ const brOpts=`<option value="*">كل الفروع</option>`+bs.map(b=>`<option value="${b._id}">${esc(b.name)}</option>`).join('');
+ page('🏬 صلاحية المستودعات',memBack(),`
+  <div class="card"><label>نوع السند</label><select onchange="window._memWhType=this.value;PAGES.members()">${allDocTypes().map(([t,l])=>`<option value="${t}" ${t==ty?'selected':''}>${esc(l)}</option>`).join('')}</select>
+   <p class="muted" style="margin-top:6px">${st.source&&st.target?'سند تحويل: المستودع المصدر والهدف مُفعَّلان.':(st.target?'يُفعَّل المستودع الهدف فقط لهذا السند.':'يُفعَّل المستودع المصدر فقط لهذا السند.')}</p></div>
+  <div class="card"><div class="grid3">
+   <div><label>المستودع المصدر (الصرف)</label><select id="wp_src" ${st.source?'':'disabled'}>${st.source?('<option value="">— اختر —</option>'+brOpts):'<option>غير مطلوب</option>'}</select></div>
+   <div><label>المستودع الهدف (الاستلام)</label><select id="wp_tgt" ${st.target?'':'disabled'}>${st.target?('<option value="">— اختر —</option>'+brOpts):'<option>غير مطلوب</option>'}</select></div>
+   <div><label>المستخدم</label><select id="wp_user"><option value="">— اختر —</option>${userOpts('')}</select></div>
+  </div><button class="btn g" style="margin-top:10px" onclick="whPermAdd('${ty}',${!!st.source},${!!st.target})">➕ إضافة الصلاحية</button></div>
+  ${permTableWh(ty)}`);
+}
+async function whPermAdd(ty,hasSrc,hasTgt){const user=$('#wp_user').value;if(!user)return toast('اختر المستخدم');let n=0;
+ if(hasSrc){const b=$('#wp_src').value;if(b&&!window._pc.wh.some(r=>r.type==ty&&r.stage=='source'&&r.branch==b&&r.user==user)){window._pc.wh.push({type:ty,stage:'source',branch:b,user});n++;}}
+ if(hasTgt){const b=$('#wp_tgt').value;if(b&&!window._pc.wh.some(r=>r.type==ty&&r.stage=='target'&&r.branch==b&&r.user==user)){window._pc.wh.push({type:ty,stage:'target',branch:b,user});n++;}}
+ if(!n)return toast('اختر مستودعًا واحدًا على الأقل');await permSave();toast('✅ تم إضافة الصلاحية');PAGES.members();}
+function permTableWh(ty){const rows=window._pc.wh.map((r,i)=>({r,i})).filter(({r})=>r.type==ty);const bs=ST.cache.branch||window._branches||[];const bn=id=>id=='*'?'كل الفروع':((bs.find(b=>b._id==id)||{}).name||id);
+ return `<div class="card" style="overflow:auto"><b>مستودعات سند: ${esc(docLabel(ty))}</b><table style="margin-top:6px"><tr><th>المرحلة</th><th>المستودع</th><th>المستخدم</th><th></th></tr>
+ ${rows.map(({r,i})=>`<tr><td>${r.stage=='source'?'المصدر (صرف)':'الهدف (استلام)'}</td><td>${esc(bn(r.branch))}</td><td><b>${esc(pUser(r.user))}</b></td><td><button class="btn r s" title="حذف" onclick="whPermDel(${i})">🗑️</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">لا توجد صلاحيات لهذا السند بعد</td></tr>'}</table></div>`;
+}
+async function whPermDel(i){window._pc.wh.splice(i,1);await permSave();toast('🗑️ تم');PAGES.members();}
 
 // ---------- Settings ----------
 // ================= تقارير / الضريبة =================
