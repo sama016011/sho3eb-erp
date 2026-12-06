@@ -16,6 +16,8 @@ create table if not exists erp_companies (
   created_at timestamptz not null default now()
 );
 alter table erp_companies add column if not exists link text;
+update erp_companies set link=null where link ~ '[/:]' or link ilike 'http%';
+create unique index if not exists erp_companies_link_uniq on erp_companies(link) where link is not null;
 alter table erp_companies add column if not exists logo text;
 
 create table if not exists erp_users (
@@ -138,10 +140,12 @@ create or replace function erp_logout(_token text)
 returns json language plpgsql security definer as $$
 begin delete from erp_sessions where token=_token; return json_build_object('ok',true); end $$;
 
--- شعار/هوية الشركة بالـ id (لشاشة دخول الشركة — متاح للعموم)
-create or replace function erp_company_brand(_id uuid)
+-- شعار/هوية الشركة بالـ id أو الاسم المختصر (لشاشة دخول الشركة — متاح للعموم)
+drop function if exists erp_company_brand(uuid);
+create or replace function erp_company_brand(_key text)
 returns json language sql security definer stable as $$
-  select json_build_object('name',name,'logo',logo) from erp_companies where id=_id $$;
+  select json_build_object('name',name,'logo',logo) from erp_companies
+   where id::text=_key or link=_key limit 1 $$;
 
 -- شعار البرنامج (المشرف)
 create or replace function erp_platform_get()
@@ -154,17 +158,20 @@ declare me erp_users; begin me:=erp_auth_super(_token);
   return json_build_object('ok',true); end $$;
 
 -- ===== إدارة الشركات (المشرف فقط) =====
-create or replace function erp_company_create(_token text,_company text,_admin_username text,_admin_password text,_link text)
+drop function if exists erp_company_create(text,text,text,text,text);
+create or replace function erp_company_create(_token text,_company text,_admin_username text,_admin_password text,_link text,_logo text default null)
 returns json language plpgsql security definer as $$
-declare me erp_users; cid uuid;
+declare me erp_users; cid uuid; slug text;
 begin
   me := erp_auth_super(_token);
   if coalesce(trim(_company),'')='' or coalesce(trim(_admin_username),'')='' or coalesce(_admin_password,'')='' then raise exception 'MISSING'; end if;
   if exists(select 1 from erp_users where username=lower(trim(_admin_username))) then raise exception 'USERNAME_TAKEN'; end if;
-  insert into erp_companies(name,link) values(trim(_company),nullif(trim(_link),'')) returning id into cid;
+  slug := nullif(regexp_replace(trim(coalesce(_link,'')),'[\s/?#&:]+','-','g'),'');
+  if slug is not null and exists(select 1 from erp_companies where link=slug) then raise exception 'LINK_TAKEN'; end if;
+  insert into erp_companies(name,link,logo) values(trim(_company),slug,nullif(_logo,'')) returning id into cid;
   insert into erp_users(company_id,username,pass_hash,name,role)
     values(cid,lower(trim(_admin_username)),crypt(_admin_password,gen_salt('bf')),trim(_admin_username),'owner');
-  return json_build_object('id',cid,'name',trim(_company),'link',nullif(trim(_link),''));
+  return json_build_object('id',cid,'name',trim(_company),'link',slug);
 end $$;
 
 create or replace function erp_companies_list(_token text)
@@ -178,12 +185,15 @@ begin
       'created_at',c.created_at) order by c.created_at desc) from erp_companies c),'[]'::json);
 end $$;
 
-create or replace function erp_company_update(_token text,_id uuid,_name text,_link text)
+drop function if exists erp_company_update(text,uuid,text,text);
+create or replace function erp_company_update(_token text,_id uuid,_name text,_link text,_logo text default null)
 returns json language plpgsql security definer as $$
 declare me erp_users;
 begin
   me := erp_auth_super(_token);
-  update erp_companies set name=coalesce(nullif(trim(_name),''),name), link=nullif(trim(_link),'') where id=_id;
+  update erp_companies set name=coalesce(nullif(trim(_name),''),name),
+    link=nullif(regexp_replace(trim(coalesce(_link,'')),'[\s/?#&:]+','-','g'),''),
+    logo=coalesce(nullif(_logo,''),logo) where id=_id;
   return json_build_object('ok',true);
 end $$;
 
@@ -299,12 +309,12 @@ grant execute on function erp_super_login(text,text)                           t
 grant execute on function erp_login(text,text)                                 to anon, authenticated;
 grant execute on function erp_me(text)                                         to anon, authenticated;
 grant execute on function erp_logout(text)                                     to anon, authenticated;
-grant execute on function erp_company_brand(uuid)                              to anon, authenticated;
+grant execute on function erp_company_brand(text)                              to anon, authenticated;
 grant execute on function erp_platform_get()                                   to anon, authenticated;
 grant execute on function erp_platform_set(text,jsonb)                         to anon, authenticated;
-grant execute on function erp_company_create(text,text,text,text,text)         to anon, authenticated;
+grant execute on function erp_company_create(text,text,text,text,text,text)     to anon, authenticated;
 grant execute on function erp_companies_list(text)                             to anon, authenticated;
-grant execute on function erp_company_update(text,uuid,text,text)              to anon, authenticated;
+grant execute on function erp_company_update(text,uuid,text,text,text)          to anon, authenticated;
 grant execute on function erp_company_logo_set(text,text)                      to anon, authenticated;
 grant execute on function erp_users_list(text)                                 to anon, authenticated;
 grant execute on function erp_user_save(text,uuid,text,text,text,text,boolean) to anon, authenticated;

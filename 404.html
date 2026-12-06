@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sho3eb ERP</title></head>
+<body style="font-family:system-ui;background:#eef2f7;color:#334">
+<script>
+(function(){
+  // Safety net for GitHub Pages: any unknown path -> redirect into the single app
+  // and treat the last path segment as the company short-link (?c=slug).
+  var base = '/sho3eb-erp/';
+  var p = location.pathname || '';
+  var seg = '';
+  if (p.indexOf(base) === 0) { seg = p.slice(base.length).replace(/\/+$/,''); }
+  if (seg) { seg = seg.split('/').pop(); }
+  var q = (location.search || '').replace(/^\?/, '');
+  var hasC = /(^|&)c=/.test(q);
+  var target = location.origin + base;
+  if (seg && !hasC) {
+    target += '?c=' + encodeURIComponent(seg) + (q ? ('&' + q) : '');
+  } else if (q) {
+    target += '?' + q;
+  }
+  location.replace(target);
+})();
+</script>
+<p style="text-align:center;margin-top:40px">جارٍ التحويل…</p>
+</body></html>
