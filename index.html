@@ -76,14 +76,19 @@ function closeM(){$('#modal').classList.remove('on')}
 function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.execCommand('copy')}catch(e){}navigator.clipboard&&navigator.clipboard.writeText(i.value).catch(()=>{});toast('📋 تم نسخ الرابط')}
 
 // ---- global state ----
-const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{}};
+const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
  try{const c=JSON.parse(localStorage.getItem('erp_cfg')||'{}');ST.url=(c.url||'').replace(/\/$/,'');ST.key=c.key||''}catch(e){}
  if(!ST.url)ST.url=DEFAULT_URL;if(!ST.key)ST.key=DEFAULT_KEY;
- try{const s=JSON.parse(localStorage.getItem('erp_session')||'{}');ST.token=s.token||'';ST.user=s.user||null;ST.company=s.company||null;ST.role=(s.user&&s.user.role)||''}catch(e){}
+ try{ST.companyParam=new URLSearchParams(location.search).get('c')||''}catch(e){ST.companyParam=''}
+ try{const s=JSON.parse(localStorage.getItem('erp_session')||'{}');ST.token=s.token||'';ST.user=s.user||null;ST.company=s.company||null;ST.role=(s.user&&s.user.role)||'';ST.isSuper=!!(s.user&&s.user.is_super)}catch(e){}
 }
+function brandLogo(logo,size){return logo?`<img src="${logo}" alt="logo" style="max-height:${size||54}px;max-width:200px;object-fit:contain">`:`<div class="logo">Sho3eb ERP</div>`}
+function pwToggle(id,b){const p=$('#'+id);if(!p)return;p.type=p.type==='password'?'text':'password';b.textContent=p.type==='password'?'👁️':'🙈';}
+function fileToData(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(f)})}
+function scCopy(t){try{navigator.clipboard&&navigator.clipboard.writeText(t)}catch(e){}toast('📋 تم نسخ الرابط')}
 function cfgSave(){localStorage.setItem('erp_cfg',JSON.stringify({url:ST.url,key:ST.key}))}
 function sessionSave(){localStorage.setItem('erp_session',JSON.stringify({token:ST.token,user:ST.user,company:ST.company}))}
 function sessionClear(){ST.token='';ST.user=null;ST.company=null;ST.role='';localStorage.removeItem('erp_session')}
@@ -112,9 +117,15 @@ function stripMeta(o){const c=Object.assign({},o);delete c._id;delete c._updated
 cfgLoad();setTimeout(boot,0);
 async function boot(){
  if(!ST.url||!ST.key)return screenConfig();
- if(!ST.token)return screenLogin();
- try{const me=await rpc('erp_me',{_token:ST.token});ST.user=me.user;ST.company=me.company;ST.role=me.user.role;sessionSave();}
- catch(e){if(e.status==401||/AUTH|انتهت/.test(e.message)){sessionClear();return screenLogin();}return screenLogin();}
+ try{ST.brand=(await rpc('erp_platform_get'))||{}}catch(e){ST.brand={}}
+ if(!ST.token){
+   try{ST.superExists=await rpc('erp_super_exists')}catch(e){ST.superExists=true}
+   if(ST.companyParam){try{ST.cbrand=await rpc('erp_company_brand',{_id:ST.companyParam})}catch(e){ST.cbrand=null}}
+   return screenLogin();
+ }
+ try{const me=await rpc('erp_me',{_token:ST.token});ST.user=me.user;ST.company=me.company;ST.role=me.user.role;ST.isSuper=!!me.user.is_super;sessionSave();}
+ catch(e){sessionClear();return screenLogin();}
+ if(ST.isSuper)return screenSuper();
  try{ST.cur=await kvGet('currency','');ST.tax=+(await kvGet('tax',0))||0;}catch(e){}
  screenApp();
 }
@@ -134,27 +145,38 @@ function screenConfig(){
 function saveCfg(){const u=$('#c_url').value.trim().replace(/\/$/,'');const k=$('#c_key').value.trim();
  if(!u.startsWith('http')||!k)return toast('أدخل رابطًا ومفتاحًا صحيحين');ST.url=u;ST.key=k;cfgSave();boot();}
 
-// ============================ LOGIN / SETUP ============================
-let loginMode='in'; // in | setup
+// ============================ LOGIN (company link) / SUPER (base link) ============================
 function screenLogin(){
+ if(ST.companyParam){ // company login only — no "new company"
+  const logo=(ST.cbrand&&ST.cbrand.logo)||ST.brand.logo;const coName=(ST.cbrand&&ST.cbrand.name)||'';
+  $('#root').innerHTML=`<div class="center">
+   <div style="text-align:center">${brandLogo(logo,64)}</div>
+   ${coName?`<p style="text-align:center;font-weight:800;font-size:18px;margin:6px 0">${esc(coName)}</p>`:''}
+   <div class="card">
+    <label>اسم المستخدم</label><input id="l_user" autocomplete="username">
+    <label style="margin-top:10px">كلمة المرور</label>
+    <div class="bar"><input id="l_pass" type="password" style="flex:1" autocomplete="current-password" onkeydown="if(event.key=='Enter')doLogin()"><button class="btn o" type="button" onclick="pwToggle('l_pass',this)">👁️</button></div>
+    <div class="bar" style="margin-top:14px"><button class="btn" style="flex:1" onclick="doLogin()">تسجيل الدخول</button></div>
+    <div id="l_msg" class="muted" style="margin-top:8px"></div>
+   </div></div>`;
+  return;
+ }
+ // base link = super admin area
  $('#root').innerHTML=`<div class="center">
-  <div class="logo">Sho3eb ERP</div>
+  <div style="text-align:center">${brandLogo(ST.brand.logo,64)}</div>
+  <p class="muted" style="text-align:center">لوحة المشرف العام</p>
   <div class="card">
-   <div class="bar" style="justify-content:center;margin-bottom:12px">
-     <button class="btn ${loginMode=='in'?'':'o'} s" onclick="loginMode='in';screenLogin()">دخول المستخدمين</button>
-     <button class="btn ${loginMode=='setup'?'':'o'} s" onclick="loginMode='setup';screenLogin()">تأسيس شركة جديدة</button>
-   </div>
-   ${loginMode=='in'?`
-     <label>اسم المستخدم</label><input id="l_user" autocomplete="username">
-     <label style="margin-top:10px">كلمة المرور</label><input id="l_pass" type="password" autocomplete="current-password" onkeydown="if(event.key=='Enter')doLogin()">
-     <div class="bar" style="margin-top:14px"><button class="btn" style="flex:1" onclick="doLogin()">تسجيل الدخول</button></div>
-     <p class="muted" style="margin-top:8px">يدخل كل موظف باسم المستخدم وكلمة المرور اللذين أضافهما المدير له.</p>
+   ${ST.superExists?`
+     <label>اسم المستخدم</label><input id="l_user">
+     <label style="margin-top:10px">كلمة المرور</label>
+     <div class="bar"><input id="l_pass" type="password" style="flex:1" onkeydown="if(event.key=='Enter')doSuperLogin()"><button class="btn o" type="button" onclick="pwToggle('l_pass',this)">👁️</button></div>
+     <div class="bar" style="margin-top:14px"><button class="btn" style="flex:1" onclick="doSuperLogin()">دخول المشرف</button></div>
    `:`
-     <label>اسم الشركة</label><input id="s_co">
-     <label style="margin-top:10px">اسم مستخدم المدير (المالك)</label><input id="s_user" placeholder="admin">
-     <label style="margin-top:10px">كلمة المرور</label><input id="s_pass" type="password">
-     <div class="bar" style="margin-top:14px"><button class="btn g" style="flex:1" onclick="doSetup()">تأسيس الشركة والدخول</button></div>
-     <p class="muted" style="margin-top:8px">يُنفَّذ مرة واحدة لإنشاء الشركة وحساب المالك. بعدها يضيف المالك بقية المستخدمين من داخل البرنامج.</p>
+     <p class="muted">أول تشغيل: أنشئ حساب المشرف العام (مرة واحدة).</p>
+     <label>اسم مستخدم المشرف</label><input id="sa_user" placeholder="admin">
+     <label style="margin-top:10px">كلمة المرور</label>
+     <div class="bar"><input id="sa_pass" type="password" style="flex:1"><button class="btn o" type="button" onclick="pwToggle('sa_pass',this)">👁️</button></div>
+     <div class="bar" style="margin-top:14px"><button class="btn g" style="flex:1" onclick="doSuperBootstrap()">إنشاء حساب المشرف</button></div>
    `}
    <div id="l_msg" class="muted" style="margin-top:8px"></div>
    <div class="bar" style="margin-top:10px;justify-content:center"><button class="btn o s" onclick="screenConfig()">⚙️ إعداد الخادم</button></div>
@@ -162,15 +184,74 @@ function screenLogin(){
 }
 async function doLogin(){const u=$('#l_user').value.trim(),p=$('#l_pass').value;const msg=$('#l_msg');
  if(!u||!p)return toast('أدخل اسم المستخدم وكلمة المرور');msg.textContent='⏳ ...';
- try{const r=await rpc('erp_login',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=r.company;ST.role=r.user.role;sessionSave();boot();}
+ try{const r=await rpc('erp_login',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=r.company;ST.role=r.user.role;ST.isSuper=false;sessionSave();boot();}
  catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
 }
-async function doSetup(){const co=$('#s_co').value.trim(),u=$('#s_user').value.trim(),p=$('#s_pass').value;const msg=$('#l_msg');
- if(!co||!u||!p)return toast('أكمل البيانات');msg.textContent='⏳ ...';
- try{const r=await rpc('erp_bootstrap',{_company:co,_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=r.company;ST.role='owner';sessionSave();toast('✅ تم تأسيس الشركة');boot();}
+async function doSuperLogin(){const u=$('#l_user').value.trim(),p=$('#l_pass').value;const msg=$('#l_msg');
+ if(!u||!p)return toast('أدخل البيانات');msg.textContent='⏳ ...';
+ try{const r=await rpc('erp_super_login',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=null;ST.role='owner';ST.isSuper=true;sessionSave();boot();}
  catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
 }
-async function logout(){try{await rpc('erp_logout',{_token:ST.token})}catch(e){}sessionClear();loginMode='in';boot();}
+async function doSuperBootstrap(){const u=$('#sa_user').value.trim(),p=$('#sa_pass').value;const msg=$('#l_msg');
+ if(!u||!p)return toast('أكمل البيانات');msg.textContent='⏳ ...';
+ try{const r=await rpc('erp_super_bootstrap',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=null;ST.role='owner';ST.isSuper=true;sessionSave();toast('✅ تم إنشاء المشرف');boot();}
+ catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
+}
+
+// ============================ SUPER ADMIN CONSOLE ============================
+let SUPER=[];
+function screenSuper(){
+ $('#modal').classList.remove('on');
+ $('#root').innerHTML=`<div style="max-width:860px;margin:4vh auto;padding:0 16px">
+  <div class="bar" style="justify-content:space-between">
+   <div class="bar">${brandLogo(ST.brand.logo,40)}<b style="font-size:18px">لوحة المشرف العام</b></div>
+   <button class="btn o s" onclick="logout()">خروج</button>
+  </div>
+  <div class="card"><b>➕ إنشاء شركة جديدة</b>
+   <div class="grid2" style="margin-top:8px">
+    <div><label>اسم الشركة</label><input id="nc_name"></div>
+    <div><label>رابط مخصّص (اختياري)</label><input id="nc_link" placeholder="فارغ = رابط تلقائي"></div>
+    <div><label>اسم مستخدم المدير الرئيسي</label><input id="nc_user" placeholder="admin"></div>
+    <div><label>كلمة المرور</label><div class="bar"><input id="nc_pass" type="password" style="flex:1"><button class="btn o" type="button" onclick="pwToggle('nc_pass',this)">👁️</button></div></div>
+   </div>
+   <button class="btn g" style="margin-top:10px" onclick="scCreate()">إنشاء الشركة</button>
+   <div id="nc_msg" class="muted" style="margin-top:6px"></div>
+  </div>
+  <div class="card" id="sc_list"><div class="muted">⏳ تحميل الشركات…</div></div>
+  <div class="card"><b>🎨 شعار البرنامج</b>
+   <p class="muted">يظهر في شاشات الدخول والبرنامج (PNG/JPG، حد 400KB).</p>
+   <div class="bar"><input type="file" id="pl_logo" accept="image/*"><button class="btn" onclick="plLogoSave()">💾 حفظ الشعار</button>${ST.brand.logo?'<button class="btn r" onclick="plLogoClear()">حذف</button>':''}</div>
+   <div style="margin-top:8px">${ST.brand.logo?brandLogo(ST.brand.logo,54):'<span class="muted">لا يوجد شعار</span>'}</div>
+  </div>
+  <div class="card"><b>الخادم</b><p class="muted">${esc(ST.url)}</p><button class="btn o" onclick="screenConfig()">🔁 تغيير الخادم</button></div>
+ </div>`;
+ scLoadList();
+}
+async function scLoadList(){const list=await rpc('erp_companies_list',{_token:ST.token});SUPER=list||[];const base=location.origin+location.pathname;
+ $('#sc_list').innerHTML=`<b>الشركات (${SUPER.length})</b><div style="overflow:auto"><table><tr><th>الشركة</th><th>الرابط</th><th>المستخدمون</th><th></th></tr>
+ ${SUPER.map(c=>{const link=c.link||(base+'?c='+c.id);return `<tr><td><b>${esc(c.name)}</b></td><td><input value="${esc(link)}" readonly style="width:230px;font-size:11px" onclick="this.select()"></td><td>${c.users||0}</td>
+  <td><button class="btn o s" onclick="scCopy('${esc(link)}')">📋</button> <button class="btn o s" onclick='scEdit("${c.id}")'>✏️</button></td></tr>`}).join('')||'<tr><td colspan="4" class="muted">لا توجد شركات بعد</td></tr>'}
+ </table></div>`;
+}
+async function scCreate(){const name=$('#nc_name').value.trim(),u=$('#nc_user').value.trim(),p=$('#nc_pass').value,link=$('#nc_link').value.trim();const msg=$('#nc_msg');
+ if(!name||!u||!p)return toast('أكمل البيانات');msg.textContent='⏳ ...';
+ try{const r=await rpc('erp_company_create',{_token:ST.token,_company:name,_admin_username:u,_admin_password:p,_link:link});
+  const base=location.origin+location.pathname;const clink=r.link||(base+'?c='+r.id);
+  msg.innerHTML=`<span class="ok">✅ تم إنشاء الشركة. رابطها:</span><input value="${esc(clink)}" readonly style="width:100%;margin-top:4px" onclick="this.select()">`;
+  $('#nc_name').value='';$('#nc_user').value='';$('#nc_pass').value='';$('#nc_link').value='';scLoadList();}
+ catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
+}
+function scEdit(id){const c=SUPER.find(x=>x.id==id)||{};const base=location.origin+location.pathname;
+ openM(`<h3>تعديل شركة</h3><label>الاسم</label><input id="ce_name" value="${esc(c.name||'')}">
+  <label style="margin-top:8px">الرابط المخصّص (فارغ = ${esc(base)}?c=${esc(id)})</label><input id="ce_link" value="${esc(c.link||'')}">
+  <div class="bar" style="margin-top:12px"><button class="btn g" onclick="scEditSave('${id}')">💾 حفظ</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);
+}
+async function scEditSave(id){await rpc('erp_company_update',{_token:ST.token,_id:id,_name:$('#ce_name').value.trim(),_link:$('#ce_link').value.trim()});closeM();toast('✅ تم');scLoadList();}
+async function plLogoSave(){const f=$('#pl_logo').files[0];if(!f)return toast('اختر صورة');if(f.size>400000)return toast('الصورة كبيرة (الحد 400KB)');
+ const d=await fileToData(f);const b=Object.assign({},ST.brand,{logo:d});await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('✅ تم حفظ الشعار');screenSuper();}
+async function plLogoClear(){const b=Object.assign({},ST.brand);delete b.logo;await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('تم الحذف');screenSuper();}
+
+async function logout(){try{await rpc('erp_logout',{_token:ST.token})}catch(e){}sessionClear();ST.isSuper=false;boot();}
 
 // ============================ MAIN APP ============================
 const NAV=[
@@ -187,7 +268,7 @@ function screenApp(){
  $('#modal').classList.remove('on');
  $('#root').innerHTML=`<div id="app">
   <div id="side">
-   <h1>🟢 Sho3eb ERP</h1>
+   <h1>${(ST.company.logo||ST.brand.logo)?`<img src="${ST.company.logo||ST.brand.logo}" style="max-height:38px;max-width:190px;object-fit:contain">`:'🟢 Sho3eb ERP'}</h1>
    <div class="co">${esc(ST.company.name)} • ${esc(ST.user.name||ST.user.username)} (${roleAr(ST.role)})</div>
    ${NAV.map(g=>`<div class="navgrp">${g.grp}</div>`+g.items.map(([k,n,e])=>`<button class="nav" id="nav_${k}" onclick="go('${k}')">${e} ${n}</button>`).join('')).join('')}
    <div style="margin-top:14px"><button class="btn o s" style="width:100%" onclick="logout()">تسجيل الخروج</button></div>
@@ -492,7 +573,7 @@ PAGES.pos=async function(){
     <div style="border-top:1px solid var(--bd);margin-top:10px;padding-top:10px">
      <div class="bar" style="justify-content:space-between"><span>المجموع</span><b id="po_sub">0</b></div>
      <div class="bar" style="justify-content:space-between"><span>ضريبة (${ST.tax}%)</span><b id="po_tax">0</b></div>
-     <div class="bar" style="justify-content:space-between;font-size:18px"><span>الإجمالى</span><b id="po_tot">0</b></div>
+     <div class="bar" style="justify-content:space-between;font-size:18px"><span>الإجمالي</span><b id="po_tot">0</b></div>
      <label style="margin-top:8px">المدفوع</label><input id="po_paid" type="number" step="any" value="0">
      <label style="margin-top:6px">طريقة الدفع</label><select id="po_method"><option value="CASH">نقداً</option><option value="CARD">شبكة</option><option value="TRANSFER">تحويل</option></select>
      <button class="btn g" style="width:100%;margin-top:10px" onclick="posCheckout()">💾 إتمام البيع</button>
@@ -671,7 +752,7 @@ async function nextVoucherNo(kind){const vs=await dbList('voucher');const pfx=ki
 // ---------- Members (users managed inside the app) ----------
 PAGES.members=async function(){
  const list=await rpc('erp_users_list',{_token:ST.token});window._users=list||[];
- const link=location.origin+location.pathname;
+ const link=location.origin+location.pathname+'?c='+ST.company.id;
  const admin=ST.role=='owner'||ST.role=='manager';
  page('🔑 المستخدمون',admin?'<button class="btn" onclick="userEdit()">➕ مستخدم جديد</button>':'',`
   <div class="card"><b>🔗 رابط البرنامج (أرسله لكل المستخدمين)</b>
@@ -687,7 +768,7 @@ function userEdit(id){const u=(window._users||[]).find(x=>x.id==id)||{username:'
   <div class="grid2">
    <div><label>اسم المستخدم (للدخول)</label><input id="u_username" value="${esc(u.username)}" ${isOwner?'':''}></div>
    <div><label>الاسم الظاهر</label><input id="u_name" value="${esc(u.name||'')}"></div>
-   <div><label>كلمة المرور ${id?'(اتركها فارغة للإبقاة)':''}</label><input id="u_pass" type="text" placeholder="${id?'••••••':'كلمة المرور'}"></div>
+   <div><label>كلمة المرور ${id?'(اتركها فارغة للإبقاء)':''}</label><input id="u_pass" type="text" placeholder="${id?'••••••':'كلمة المرور'}"></div>
    <div><label>الصلاحية</label><select id="u_role" ${isOwner?'disabled':''}>
      <option value="manager" ${u.role=='manager'?'selected':''}>مدير</option>
      <option value="cashier" ${u.role=='cashier'?'selected':''}>كاشير</option>
@@ -720,6 +801,13 @@ PAGES.settings=async function(){
     <div><label>نسبة الضريبة %</label><input id="s_tax" type="number" step="any" value="${tax}"></div>
    </div>
    <button class="btn" style="margin-top:10px" onclick="saveSettings()">💾 حفظ</button></div>
+  <div class="card"><b>🔗 رابط الشركة</b>
+   <div class="bar" style="margin-top:6px"><input id="co_link" value="${esc(location.origin+location.pathname+'?c='+ST.company.id)}" readonly style="flex:1" onclick="this.select()"><button class="btn o" onclick="scCopy($('#co_link').value)">📋 نسخ</button></div>
+   <p class="muted">أرسله لمستخدمي الشركة — يفتح شاشة دخول الشركة مباشرة (بدون خيار إنشاء شركة).</p></div>
+  <div class="card"><b>🎨 شعار الشركة</b>
+   <p class="muted">يظهر داخل البرنامج وفي شاشة دخول الشركة (حد 400KB).</p>
+   <div class="bar"><input type="file" id="co_logo" accept="image/*"><button class="btn" onclick="coLogoSave()">💾 حفظ</button>${ST.company.logo?'<button class="btn r" onclick="coLogoClear()">حذف</button>':''}</div>
+   <div style="margin-top:8px">${ST.company.logo?`<img src="${ST.company.logo}" style="max-height:50px;object-fit:contain">`:'<span class="muted">لا يوجد شعار</span>'}</div></div>
   <div class="card"><b>الخادم (Supabase) — للمزامنة مع تطبيق الهاتف لاحقًا</b>
    <p class="muted">الرابط الحالي: ${esc(ST.url)}</p>
    <p class="muted">تطبيق الهاتف يمكنه الاتصال بنفس المشروع عبر نفس واجهة الدوال (توكن + RPC) لمشاركة البيانات.</p>
@@ -732,6 +820,9 @@ async function saveSettings(){const name=$('#s_coname').value.trim();ST.cur=$('#
  if(name&&name!=ST.company.name){try{await rpc('erp_put',{_token:ST.token,_collection:'kv',_id:'__coname',_data:{v:name}});}catch(e){}ST.company.name=name;sessionSave();}
  toast('✅ تم الحفظ');screenApp();
 }
+async function coLogoSave(){const f=$('#co_logo').files[0];if(!f)return toast('اختر صورة');if(f.size>400000)return toast('الصورة كبيرة (الحد 400KB)');
+ const d=await fileToData(f);try{await rpc('erp_company_logo_set',{_token:ST.token,_logo:d});ST.company.logo=d;sessionSave();toast('✅ تم حفظ الشعار');go('settings');}catch(e){toast(e.message)}}
+async function coLogoClear(){try{await rpc('erp_company_logo_set',{_token:ST.token,_logo:''});ST.company.logo='';sessionSave();toast('تم الحذف');go('settings');}catch(e){toast(e.message)}}
 </script>
 </body>
 </html>
