@@ -158,6 +158,10 @@ function screenLogin(){
     <div class="bar"><input id="l_pass" type="password" style="flex:1" autocomplete="current-password" onkeydown="if(event.key=='Enter')doLogin()"><button class="btn o" type="button" onclick="pwToggle('l_pass',this)">👁️</button></div>
     <div class="bar" style="margin-top:14px"><button class="btn" style="flex:1" onclick="doLogin()">تسجيل الدخول</button></div>
     <div id="l_msg" class="muted" style="margin-top:8px"></div>
+   </div>
+   <div style="text-align:center;margin-top:16px;opacity:.6">
+     ${ST.brand.logo?`<img src="${ST.brand.logo}" alt="logo" style="max-height:30px;max-width:150px;object-fit:contain"><br>`:''}
+     <span style="font-weight:700;font-size:12px">${esc(ST.brand.name||'Sho3eb ERP')}</span>
    </div></div>`;
   return;
  }
@@ -219,8 +223,11 @@ function screenSuper(){
    <div id="nc_msg" class="muted" style="margin-top:6px"></div>
   </div>
   <div class="card" id="sc_list"><div class="muted">⏳ تحميل الشركات…</div></div>
-  <div class="card"><b>🎨 شعار البرنامج</b>
+  <div class="card"><b>🎨 شعار واسم البرنامج</b>
    <p class="muted">يظهر في شاشات الدخول والبرنامج (PNG/JPG، حد 400KB).</p>
+   <label>اسم البرنامج</label>
+   <div class="bar"><input id="pl_name" value="${esc(ST.brand.name||'Sho3eb ERP')}" style="flex:1"><button class="btn" onclick="plNameSave()">💾 حفظ الاسم</button></div>
+   <label style="margin-top:10px">الشعار</label>
    <div class="bar"><input type="file" id="pl_logo" accept="image/*"><button class="btn" onclick="plLogoSave()">💾 حفظ الشعار</button>${ST.brand.logo?'<button class="btn r" onclick="plLogoClear()">حذف</button>':''}</div>
    <div style="margin-top:8px">${ST.brand.logo?brandLogo(ST.brand.logo,54):'<span class="muted">لا يوجد شعار</span>'}</div>
   </div>
@@ -256,6 +263,7 @@ async function scEditSave(id){let logo='';const lf=$('#ce_logo')&&$('#ce_logo').
 async function plLogoSave(){const f=$('#pl_logo').files[0];if(!f)return toast('اختر صورة');if(f.size>400000)return toast('الصورة كبيرة (الحد 400KB)');
  const d=await fileToData(f);const b=Object.assign({},ST.brand,{logo:d});await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('✅ تم حفظ الشعار');screenSuper();}
 async function plLogoClear(){const b=Object.assign({},ST.brand);delete b.logo;await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('تم الحذف');screenSuper();}
+async function plNameSave(){const nm=$('#pl_name').value.trim();const b=Object.assign({},ST.brand,{name:nm||'Sho3eb ERP'});await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('✅ تم حفظ الاسم');screenSuper();}
 
 async function logout(){try{await rpc('erp_logout',{_token:ST.token})}catch(e){}sessionClear();ST.isSuper=false;boot();}
 
