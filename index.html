@@ -764,40 +764,78 @@ function srExport(){const l=(window._srProds||[]).filter(p=>(!SRCAT||p.category=
  csvDownload('رصيد_المخزون',[['الصنف','الباركود','التصنيف','الوحدة','الرصيد','التكلفة','قيمة التكلفة','سعر البيع'],...l.map(p=>[p.name,p.sku||'',p.category||'',p.unit||'',+p.stock||0,p.cost||0,(+p.stock||0)*(+p.cost||0),p.price||0])]);}
 
 // ---------- Branch transfers ----------
-let TR={items:[]};
+// ---- مرفقات عامة للسندات ----
+async function attUploadFiles(ot,oid,files){let n=0;for(const f of files){if(f.size>1200000){toast('ملف كبير (>1MB): '+f.name);continue}const data=await fileToData(f);await dbPut('attachment',null,{ownerType:ot,ownerId:''+oid,name:f.name,size:f.size,data,at:Date.now()});n++}if(n)toast('✅ أُرفق '+n+' ملف');}
+async function attOpen(ot,oid){$('#modal').classList.add('on');$('#mbox').innerHTML=`<h3>📎 مرفقات السند</h3><div class="bar"><input type="file" id="att_file" multiple><button class="btn" onclick="attUpload('${ot}','${oid}')">⬆️ رفع</button><button class="btn o" onclick="closeM()">إغلاق</button></div><div id="att_list" style="margin-top:12px">⏳</div>`;attRefresh(ot,oid);}
+async function attRefresh(ot,oid){const l=(await dbList('attachment')).filter(a=>a.ownerType==ot&&a.ownerId==(''+oid));
+ $('#att_list').innerHTML=l.length?`<table><tr><th>الملف</th><th>الحجم</th><th></th></tr>${l.map(a=>`<tr><td>${esc(a.name)}</td><td class="muted">${((a.size||0)/1024).toFixed(1)} ك.ب</td><td><a class="btn o s" href="${a.data}" target="_blank" download="${esc(a.name)}">👁️ فتح</a> <button class="btn r s" onclick="attDelOne('${a._id}','${ot}','${oid}')">🗑️</button></td></tr>`).join('')}</table>`:'<p class="muted">لا توجد مرفقات بعد.</p>';}
+async function attUpload(ot,oid){const fs=$('#att_file').files;if(!fs.length)return toast('اختر ملفاً');await attUploadFiles(ot,oid,fs);$('#att_file').value='';attRefresh(ot,oid);}
+async function attDelOne(id,ot,oid){if(!confirm('حذف المرفق؟'))return;await dbDel('attachment',id);attRefresh(ot,oid);}
+
+// ---------- Branch transfers ----------
+let TR={id:'',items:[]};let TRSEL='';
+function trTotals(items){let qty=0,cost=0,tax=0;(items||[]).forEach(it=>{const q=+it.qty||0,c=+it.cost||0,tp=+it.taxPct||0;const line=q*c;qty+=q;cost+=line;tax+=line*tp/100;});return {qty,cost,tax,withTax:cost+tax};}
 PAGES.transfers=async function(){
- const trs=(await dbList('invoice')).filter(i=>i.type=='TRANSFER');const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;window._trList=trs;
- page('🔁 التحويل بين الفروع','<button class="btn" onclick="trOpen()">➕ تحويل جديد</button> <button class="btn o" onclick="trExport()">📊 تصدير</button>',`
-  <div class="card" style="overflow:auto"><table><tr><th>الرقم</th><th>التاريخ</th><th>من فرع</th><th>إلى فرع</th><th>عدد الأصناف</th><th></th></tr>
-  ${trs.map(i=>`<tr><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.fromBranch))}</td><td>${esc(branchName(i.toBranch))}</td><td>${(i.items||[]).length}</td>
-   <td><button class="btn o s" onclick='invView("${i._id}")'>👁️</button> <button class="btn r s" onclick="dbDel('invoice','${i._id}').then(()=>{toast('🗑️ تم');go('transfers')})">🗑️</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">لا توجد تحويلات</td></tr>'}
-  </table></div>`);
+ const trs=(await dbList('invoice')).filter(i=>i.type=='TRANSFER').sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;window._trList=trs;TRSEL='';
+ page('🔁 التحويل بين الفروع',`<button class="btn" onclick="trOpen('')">➕ تحويل جديد</button> <button class="btn o" onclick="trEditSel()">✏️ تعديل</button> <button class="btn r" onclick="trDelSel()">🗑️ حذف</button> <button class="btn o" onclick="trExport()">📊 تصدير</button>`,`
+  <div class="card" style="overflow:auto"><table><tr><th>الرقم</th><th>التاريخ</th><th>من فرع</th><th>إلى فرع</th><th>عدد الأصناف</th><th>إجمالي الكمية</th><th>إجمالي الضريبة</th><th>الإجمالي بالضريبة</th></tr>
+  ${trs.map(i=>{const t=trTotals(i.items);return `<tr onclick="trSelRow('${i._id}',this)" ondblclick="trOpen('${i._id}')" class="${TRSEL==i._id?'sel':''}" style="cursor:pointer"><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.fromBranch))}</td><td>${esc(branchName(i.toBranch))}</td><td>${(i.items||[]).length}</td><td>${n2(t.qty)}</td><td>${m(t.tax)}</td><td>${m(t.withTax)}</td></tr>`}).join('')||'<tr><td colspan="8" class="muted">لا توجد تحويلات — اضغط «تحويل جديد»</td></tr>'}
+  </table><p class="muted">اضغط صفًّا لتحديده ثم «تعديل» أو «حذف»، أو ضغطة مزدوجة للتعديل.</p></div>`);
 }
-async function trOpen(){const prods=await dbList('product');window._docProds=prods.filter(p=>p.active!==false);const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;TR={items:[]};
- page('➕ تحويل بين الفروع','<button class="btn o" onclick="go(\'transfers\')">↩️ رجوع</button>',`
+function trSelRow(id,tr){TRSEL=id;document.querySelectorAll('#body tr.sel').forEach(t=>t.classList.remove('sel'));if(tr)tr.classList.add('sel');}
+function trEditSel(){if(!TRSEL)return toast('اختر تحويلاً من الجدول أولاً');trOpen(TRSEL);}
+function trDelSel(){if(!TRSEL)return toast('اختر تحويلاً من الجدول أولاً');trDel(TRSEL);}
+async function trDel(id){if(!confirm('حذف التحويل؟'))return;await dbDel('invoice',id);toast('🗑️ تم');go('transfers');}
+function trExport(){const trs=window._trList||[];if(!trs.length)return toast('لا توجد بيانات');
+ csvDownload('التحويلات',[['الرقم','التاريخ','من فرع','إلى فرع','عدد الأصناف','إجمالي الكمية','إجمالي الضريبة','الإجمالي بالضريبة'],...trs.map(i=>{const t=trTotals(i.items);return [i.no,dstr(i.date),branchName(i.fromBranch),branchName(i.toBranch),(i.items||[]).length,n2(t.qty),n2(t.tax),n2(t.withTax)]})]);}
+function trEmptyRow(){return {productId:'',name:'',sku:'',qty:1,cost:0,stock:0,taxPct:0};}
+function trFill(it,p){it.productId=p._id;it.name=p.name;it.sku=p.sku||'';it.cost=+p.cost||0;it.stock=+p.stock||0;it.taxPct=(p.taxable!==false?(+ST.tax||0):0);}
+async function trOpen(id){const prods=await dbList('product');window._docProds=prods.filter(p=>p.active!==false);window._trProds=prods;const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
+ let inv={no:'',date:today(),fromBranch:'',toBranch:'',items:[],note:''};
+ if(id){const found=(await dbList('invoice')).find(x=>x._id==id&&x.type=='TRANSFER');if(found)inv=Object.assign(inv,found);}
+ TR={id:id||'',items:(inv.items||[]).map(x=>Object.assign({},x))};if(!TR.items.length)TR.items=[trEmptyRow()];
+ window._trInv=inv;
+ page((id?'✏️ تعديل تحويل':'➕ تحويل جديد'),`<button class="btn o" onclick="go('transfers')">↩️ رجوع للقائمة</button>${id?` <button class="btn o" onclick="attOpen('transfer','${id}')">📎 مرفقات</button>`:''}`,`
   <div class="card"><div class="grid3">
-   <div><label>من فرع</label><select id="tr_from">${branchOptions('')}</select></div>
-   <div><label>إلى فرع</label><select id="tr_to">${branchOptions('')}</select></div>
-   <div><label>التاريخ</label><input id="tr_date" type="date" value="${dstr(today())}"></div>
+   <div><label>من فرع (المصدر)</label><select id="tr_from" onchange="trRows()">${branchOptions(inv.fromBranch)}</select></div>
+   <div><label>إلى فرع</label><select id="tr_to">${branchOptions(inv.toBranch)}</select></div>
+   <div><label>التاريخ</label><input id="tr_date" type="date" value="${dstr(inv.date)}"></div>
   </div></div>
-  <div class="card"><div class="bar"><input id="tr_q" placeholder="🔍 أضف صنفًا ثم Enter" onkeydown="if(event.key=='Enter')trScan()" oninput="trSuggest()" style="flex:1"></div>
-   <div id="tr_sug" class="plist" style="margin-top:8px;max-height:26vh"></div>
-   <div style="overflow:auto;margin-top:10px"><table><tr><th>الصنف</th><th>الكمية</th><th></th></tr><tbody id="tr_rows"></tbody></table></div>
-   <label style="margin-top:8px">ملاحظة</label><input id="tr_note">
-   <div class="bar" style="margin-top:12px"><button class="btn g" onclick="trSave()">💾 حفظ التحويل</button></div>
-  </div>`);trRows();
+  <div class="card"><div class="bar"><input id="tr_q" placeholder="🔍 امسح الباركود أو ابحث ثم Enter" onkeydown="if(event.key=='Enter')trScan()" oninput="trSuggest()" style="flex:1"><button class="btn" onclick="trScan()">➕ إضافة</button><button class="btn o" onclick="trAddEmpty()">➕ سطر</button><button class="btn o" onclick="trExportRows()">📄 تصدير</button><button class="btn o" onclick="trImport()">📥 استيراد</button><button class="btn o" onclick="trTemplate()">نموذج</button></div>
+   <div id="tr_sug" class="plist" style="margin-top:8px;max-height:24vh"></div>
+   <div style="overflow:auto;margin-top:10px"><table><tr><th>الصنف</th><th>الكمية</th><th>رصيد المستودع</th><th>التكلفة</th><th>إجمالي التكلفة</th><th>الضريبة %</th><th>الإجمالي بالضريبة</th><th></th></tr><tbody id="tr_rows"></tbody></table></div>
+   <div class="bar" style="justify-content:flex-end;gap:16px;margin-top:8px;flex-wrap:wrap"><span>إجمالي الكمية: <b id="tr_tq">0</b></span><span>إجمالي التكلفة: <b id="tr_tc">0</b></span><span>إجمالي الضريبة: <b id="tr_tt">0</b></span><span style="font-size:17px">الإجمالي بالضريبة: <b id="tr_tw">0</b></span></div>
+   <label style="margin-top:8px">ملاحظة</label><input id="tr_note" value="${esc(inv.note||'')}">
+   ${id?'':'<label style="margin-top:8px">📎 إرفاق ملفات بالسند</label><input id="tr_att" type="file" multiple>'}
+   <div class="bar" style="margin-top:12px"><button class="btn g" onclick="trSave()">💾 حفظ التحويل</button><button class="btn o" onclick="go('transfers')">إلغاء</button></div>
+  </div>`);
+ $('#tr_date').valueAsDate=inv.date?new Date(inv.date*86400000):new Date();trRows();
 }
+function trAddEmpty(){TR.items.push(trEmptyRow());trRows();}
 function trSuggest(){const q=($('#tr_q').value||'').trim().toLowerCase();const box=$('#tr_sug');if(!box)return;if(!q){box.innerHTML='';return}
  const l=(window._docProds||[]).filter(p=>(p.name||'').toLowerCase().includes(q)||(p.sku||'').toLowerCase().includes(q)).slice(0,24);
- box.innerHTML=l.map(p=>`<div class="pcard" onclick="trAdd('${p._id}')"><div class="nm">${esc(p.name)}</div><div class="pr muted">رصيد ${n2(p.stock||0)}</div></div>`).join('');}
-function trScan(){const q=($('#tr_q').value||'').trim();if(!q)return;const p=(window._docProds||[]).find(x=>(x.sku||'').trim()==q);if(p)trAdd(p._id);else toast('لا يوجد صنف')}
-function trAdd(id){const p=(window._docProds||[]).find(x=>x._id==id);if(!p)return;const ex=TR.items.find(c=>c.productId==id);if(ex)ex.qty++;else TR.items.push({productId:id,name:p.name,qty:1});$('#tr_q').value='';$('#tr_sug').innerHTML='';trRows()}
-function trRows(){const b=$('#tr_rows');if(!b)return;b.innerHTML=TR.items.map((c,i)=>`<tr><td>${esc(c.name)}</td><td><input type="number" step="any" value="${c.qty}" style="width:80px" onchange="TR.items[${i}].qty=+this.value||0"></td><td><button class="btn r s" onclick="TR.items.splice(${i},1);trRows()">×</button></td></tr>`).join('')||'<tr><td colspan="3" class="muted">لا أصناف</td></tr>'}
-function trExport(){const trs=window._trList||[];if(!trs.length)return toast('لا توجد بيانات');
- csvDownload('التحويلات',[['الرقم','التاريخ','من فرع','إلى فرع','عدد الأصناف'],...trs.map(i=>[i.no,dstr(i.date),branchName(i.fromBranch),branchName(i.toBranch),(i.items||[]).length])]);}
-async function trSave(){if(!TR.items.length)return toast('أضف صنفًا');const from=$('#tr_from').value,to=$('#tr_to').value;if(from==to)return toast('اختر فرعين مختلفين');
- const dt=$('#tr_date').value;const day=dt?Math.floor(new Date(dt).getTime()/86400000):today();const no=await nextNo('TRANSFER','');
- await dbPut('invoice',null,{no,type:'TRANSFER',date:day,fromBranch:from,toBranch:to,branchId:to,items:TR.items.map(c=>({productId:c.productId,name:c.name,qty:+c.qty||0,price:0})),note:$('#tr_note').value.trim(),total:0,paid:0,createdAt:Date.now(),cashier:ST.user.username});
+ box.innerHTML=l.map(p=>`<div class="pcard" onclick="trAdd('${p._id}')"><div class="nm">${esc(p.name)}</div><div class="pr muted">رصيد ${n2(p.stock||0)} • ${m(p.cost)}</div></div>`).join('');}
+function trScan(){const q=($('#tr_q').value||'').trim();if(!q)return;const p=(window._docProds||[]).find(x=>(x.sku||'').trim()==q)||(window._docProds||[]).find(x=>(x.name||'').toLowerCase()==q.toLowerCase());if(p)trAdd(p._id);else toast('لا يوجد صنف مطابق');}
+function trAdd(id){const p=(window._docProds||[]).find(x=>x._id==id);if(!p)return;const ex=TR.items.find(c=>c.productId==id);if(ex)ex.qty++;else{const empty=TR.items.find(c=>!c.productId&&!c.name);if(empty){trFill(empty,p);empty.qty=1;}else{const row=trEmptyRow();trFill(row,p);TR.items.push(row);}}$('#tr_q').value='';$('#tr_sug').innerHTML='';trRows();}
+function trPick(i,v){const p=(window._trProds||[]).find(x=>x.name==v);if(p)trFill(TR.items[i],p);else{TR.items[i].name=v;TR.items[i].productId='';}trRows();}
+function trRows(){const b=$('#tr_rows');if(!b)return;
+ b.innerHTML=TR.items.map((c,i)=>{const line=(+c.qty||0)*(+c.cost||0);const lineWithTax=line*(1+(+c.taxPct||0)/100);return `<tr>
+  <td><input list="tr_pl" value="${esc(c.name)}" style="width:100%;min-width:140px" onchange="trPick(${i},this.value)"></td>
+  <td><input type="number" step="any" value="${c.qty}" style="width:70px" onchange="TR.items[${i}].qty=+this.value||0;trRows()"></td>
+  <td>${n2(c.stock||0)}</td><td>${m(c.cost)}</td><td>${m(line)}</td><td>${n2(c.taxPct||0)}%</td><td><b>${m(lineWithTax)}</b></td>
+  <td><button class="btn r s" onclick="TR.items.splice(${i},1);trRows()">×</button></td></tr>`}).join('')+`<datalist id="tr_pl">${(window._trProds||[]).map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`;
+ const t=trTotals(TR.items);$('#tr_tq').textContent=n2(t.qty);$('#tr_tc').textContent=m(t.cost);$('#tr_tt').textContent=m(t.tax);$('#tr_tw').textContent=m(t.withTax);
+}
+function trExportRows(){const rows=[['الصنف','الباركود','الكمية','رصيد المستودع','التكلفة','إجمالي التكلفة','الضريبة %','الإجمالي بالضريبة'],...TR.items.filter(c=>c.name).map(c=>{const line=(+c.qty||0)*(+c.cost||0);return [c.name,c.sku||'',c.qty,c.stock||0,c.cost||0,line,c.taxPct||0,line*(1+(+c.taxPct||0)/100)]})];if(rows.length<2)return toast('لا توجد بيانات');csvDownload('تحويل',rows);}
+function trTemplate(){csvDownload('نموذج_التحويل',[['الباركود','الكمية']]);}
+function trImport(){pickCsv(rows=>{let a=0;rows.slice(1).forEach(c=>{if(!c[0])return;const bc=(''+c[0]).trim();const qty=+c[1]||1;const p=(window._trProds||[]).find(x=>(x.sku||'').trim()==bc)||(window._trProds||[]).find(x=>x.name==bc);if(p){const ex=TR.items.find(it=>it.productId==p._id);if(ex)ex.qty+=qty;else{const row=trEmptyRow();trFill(row,p);row.qty=qty;TR.items.push(row);}a++}});TR.items=TR.items.filter(it=>it.name);if(!TR.items.length)TR.items=[trEmptyRow()];trRows();toast('استُورد '+a+' صنف');});}
+async function trSave(){const items=TR.items.filter(c=>c.productId&&(+c.qty)>0);if(!items.length)return toast('أضف صنفًا واحدًا على الأقل');const from=$('#tr_from').value,to=$('#tr_to').value;if(from==to)return toast('اختر فرعين مختلفين');
+ const dt=$('#tr_date').value;const day=dt?Math.floor(new Date(dt).getTime()/86400000):today();const inv=window._trInv||{};const no=inv.no||await nextNo('TRANSFER','');
+ const data={no,type:'TRANSFER',date:day,fromBranch:from,toBranch:to,branchId:to,note:$('#tr_note').value.trim(),
+  items:items.map(c=>({productId:c.productId,name:c.name,sku:c.sku||'',qty:+c.qty||0,cost:+c.cost||0,stock:+c.stock||0,taxPct:+c.taxPct||0,price:0})),
+  total:0,paid:0,createdAt:inv.createdAt||Date.now(),cashier:ST.user.username};
+ const tid=await dbPut('invoice',TR.id||null,data);
+ const files=$('#tr_att')&&$('#tr_att').files;if(files&&files.length)await attUploadFiles('transfer',tid,files);
  toast('✅ تم حفظ التحويل '+no);go('transfers');
 }
 
