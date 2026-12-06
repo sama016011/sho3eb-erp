@@ -91,7 +91,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.06-E';
+const BUILD='2026.12.06-H';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
@@ -505,9 +505,9 @@ async function invoiceList(type,title){
  const invs=(await dbList('invoice')).filter(i=>i.type==type);ST.cache.invoice=null;
  const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
  const editable=!!DOCS[type];window._invList=invs;window._invType=type;
- const act=(editable&&canDoc('create')?`<button class="btn" title="سند جديد" onclick="openDoc('${type}')">➕ جديد</button> `:'')
-   +(editable?`<button class="btn o" title="تعديل المحدد (يمكن تحديد أكثر من سند والتبديل بينهم)" onclick="invEditSel()">✏️</button> `:'')
-   +`<button class="btn r" title="حذف المحدد" onclick="invDelSel()">🗑️</button> <button class="btn o" title="تصدير إلى Excel" onclick="invExport()">📊</button> <button class="btn o" title="طباعة" onclick="window.print()">🖨️</button>`;
+ const act=(editable&&canDoc('create')?`<button class="btn" title="سند جديد" onclick="openDoc('${type}')">➕</button> `:'')
+   +(editable?`<button class="btn o" title="تعديل" onclick="invEditSel()">✏️</button> `:'')
+   +`<button class="btn r" title="حذف" onclick="invDelSel()">🗑️</button> <button class="btn o" title="تصدير إلى Excel" onclick="invExport()">📊</button> <button class="btn o" title="طباعة" onclick="window.print()">🖨️</button>`;
  page(title,act,`
   <div class="card" style="overflow:auto"><table><tr><th><input type="checkbox" title="تحديد الكل" onclick="invCkAll(this)" style="width:auto"></th><th>الرقم</th><th>التاريخ</th><th>الموقع</th><th>${(DOCS[type]&&DOCS[type].party=='SUPPLIER')?'المورد':'العميل'}</th><th>الإجمالي</th><th>المدفوع</th><th>الحالة</th><th></th></tr>
   ${invs.map(i=>`<tr ondblclick='${editable?`openDoc("${type}","${i._id}")`:`invView("${i._id}")`}' style="cursor:pointer"><td><input type="checkbox" class="invck" value="${i._id}" onclick="event.stopPropagation()" style="width:auto"></td><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.branchId))}</td><td>${esc(i.partyName||(type=='POS'?'عميل نقاط بيع':'—'))}</td><td>${m(i.total)}</td><td>${m(i.paid)}</td><td><span class="pill">${docStatusLabel(i.status)}</span></td>
@@ -868,14 +868,16 @@ let TR={id:'',items:[],att:[],tab:'items'};let TRSEL='';
 function trTotals(items){let qty=0,cost=0,tax=0;(items||[]).forEach(it=>{const q=+it.qty||0,c=+it.cost||0,tp=+it.taxPct||0;const line=q*c;qty+=q;cost+=line;tax+=line*tp/100;});return {qty,cost,tax,withTax:cost+tax};}
 PAGES.transfers=async function(){
  const trs=(await dbList('invoice')).filter(i=>i.type=='TRANSFER').sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;window._trList=trs;TRSEL='';
- page('🔁 التحويل بين الفروع',`${canDoc('create')?`<button class="btn" onclick="trOpen('')">➕ تحويل جديد</button> `:''}<button class="btn o" onclick="trEditSel()">✏️ تعديل</button> <button class="btn r" onclick="trDelSel()">🗑️ حذف</button> <button class="btn o" onclick="trExport()">📊 تصدير</button>`,`
-  <div class="card" style="overflow:auto"><table><tr><th>الرقم</th><th>التاريخ</th><th>من فرع</th><th>إلى فرع</th><th>عدد الأصناف</th><th>إجمالي الكمية</th><th>إجمالي الضريبة</th><th>الإجمالي بالضريبة</th><th>الحالة</th></tr>
-  ${trs.map(i=>{const t=trTotals(i.items);return `<tr onclick="trSelRow('${i._id}',this)" ondblclick="trOpen('${i._id}')" class="${TRSEL==i._id?'sel':''}" style="cursor:pointer"><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.fromBranch))}</td><td>${esc(branchName(i.toBranch))}</td><td>${(i.items||[]).length}</td><td>${n2(t.qty)}</td><td>${m(t.tax)}</td><td>${m(t.withTax)}</td><td><span class="pill">${docStatusLabel(i.status)}</span></td></tr>`}).join('')||'<tr><td colspan="9" class="muted">لا توجد تحويلات — اضغط «تحويل جديد»</td></tr>'}
-  </table><p class="muted">اضغط صفًّا لتحديده ثم «تعديل» أو «حذف»، أو ضغطة مزدوجة للتعديل.</p></div>`);
+ page('🔁 التحويل بين الفروع',`${canDoc('create')?`<button class="btn" title="تحويل جديد" onclick="trOpen('')">➕</button> `:''}<button class="btn o" title="تعديل" onclick="trEditSel()">✏️</button> <button class="btn r" title="حذف" onclick="trDelSel()">🗑️</button> <button class="btn o" title="تصدير إلى Excel" onclick="trExport()">📊</button>`,`
+  <div class="card" style="overflow:auto"><table><tr><th><input type="checkbox" title="تحديد الكل" onclick="trCkAll(this)" style="width:auto"></th><th>الرقم</th><th>التاريخ</th><th>من فرع</th><th>إلى فرع</th><th>عدد الأصناف</th><th>إجمالي الكمية</th><th>إجمالي الضريبة</th><th>الإجمالي بالضريبة</th><th>الحالة</th><th></th></tr>
+  ${trs.map(i=>{const t=trTotals(i.items);return `<tr ondblclick="trOpen('${i._id}')" style="cursor:pointer"><td><input type="checkbox" class="trck" value="${i._id}" onclick="event.stopPropagation()" style="width:auto"></td><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.fromBranch))}</td><td>${esc(branchName(i.toBranch))}</td><td>${(i.items||[]).length}</td><td>${n2(t.qty)}</td><td>${m(t.tax)}</td><td>${m(t.withTax)}</td><td><span class="pill">${docStatusLabel(i.status)}</span></td><td><button class="btn o s" title="تعديل" onclick='event.stopPropagation();trOpen("${i._id}")'>✏️</button> <button class="btn r s" title="حذف" onclick='event.stopPropagation();trDel("${i._id}")'>🗑️</button></td></tr>`}).join('')||'<tr><td colspan="11" class="muted">لا توجد تحويلات — اضغط «جديد»</td></tr>'}
+  </table><p class="muted">حدِّد عدة تحويلات ثم «✏️» لفتحها والتبديل بينها، أو ضغطة مزدوجة على السطر للتعديل.</p></div>`);
 }
-function trSelRow(id,tr){TRSEL=id;document.querySelectorAll('#body tr.sel').forEach(t=>t.classList.remove('sel'));if(tr)tr.classList.add('sel');}
-function trEditSel(){if(!TRSEL)return toast('اختر تحويلاً من الجدول أولاً');trOpen(TRSEL);}
-function trDelSel(){if(!TRSEL)return toast('اختر تحويلاً من الجدول أولاً');trDel(TRSEL);}
+function trCkAll(cb){document.querySelectorAll('.trck').forEach(c=>c.checked=cb.checked);}
+function trSelIds(){return [...document.querySelectorAll('.trck:checked')].map(c=>c.value);}
+function trEditSel(){const ids=trSelIds();if(!ids.length)return toast('حدِّد تحويلاً واحدًا على الأقل');if(ids.length==1)return trOpen(ids[0]);trOpenMulti(ids);}
+function trDelSel(){const ids=trSelIds();if(!ids.length)return toast('حدِّد تحويلاً واحدًا على الأقل');if(!confirm('حذف '+ids.length+' تحويل؟'))return;(async()=>{for(const id of ids){try{await dbDel('invoice',id)}catch(e){}}toast('🗑️ تم حذف '+ids.length+' تحويل');go('transfers');})();}
+function trOpenMulti(ids){const list=window._trList||[];window._trSwitch=ids.map(id=>{const r=list.find(x=>x._id==id)||{};return {id,no:r.no||id};});trOpen(ids[0],true);}
 async function trDel(id){if(!confirm('حذف التحويل؟'))return;await dbDel('invoice',id);toast('🗑️ تم');go('transfers');}
 function trExport(){const trs=window._trList||[];if(!trs.length)return toast('لا توجد بيانات');
  csvDownload('التحويلات',[['الرقم','التاريخ','من فرع','إلى فرع','عدد الأصناف','إجمالي الكمية','إجمالي الضريبة','الإجمالي بالضريبة'],...trs.map(i=>{const t=trTotals(i.items);return [i.no,dstr(i.date),branchName(i.fromBranch),branchName(i.toBranch),(i.items||[]).length,n2(t.qty),n2(t.tax),n2(t.withTax)]})]);}
@@ -885,14 +887,16 @@ function trBranchNet(prodId,transfers){const net={};transfers.forEach(t=>{(t.ite
 function trSrcBal(prodId,baseStock,branchId,transfers){if(branchId==='__none__'||branchId==null)return null;const net=trBranchNet(prodId,transfers);if(branchId==='')return baseStock-Object.values(net).reduce((a,b)=>a+b,0);return net[branchId]||0;}
 function trRecalcSrc(){const from=$('#tr_from')?$('#tr_from').value:'__none__';(TR.items||[]).forEach(it=>{if(it.productId){const p=(window._trProds||[]).find(x=>x._id==it.productId);it.srcStock=trSrcBal(it.productId,p?+p.stock||0:0,from,window._trAll||[]);}else it.srcStock=null;});}
 function branchOptReq(sel){const bs=ST.cache.branch||window._branches||[];return `<option value="__none__" ${(sel==='__none__'||sel==null)?'selected':''}>— اختر الفرع —</option><option value="" ${sel===''?'selected':''}>الفرع الرئيسي</option>`+bs.map(b=>`<option value="${b._id}" ${sel==b._id?'selected':''}>${esc(b.name)}</option>`).join('');}
-async function trOpen(id){const prods=await dbList('product');window._docProds=prods.filter(p=>p.active!==false);window._trProds=prods;const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
+async function trOpen(id,keep){if(!keep)window._trSwitch=null;const prods=await dbList('product');window._docProds=prods.filter(p=>p.active!==false);window._trProds=prods;const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
  const allInv=await dbList('invoice');window._trAll=allInv.filter(i=>i.type=='TRANSFER'&&i._id!=id);
  let inv={no:'',date:today(),fromBranch:'__none__',toBranch:'__none__',items:[],note:'',att:[]};
  if(id){const found=allInv.find(x=>x._id==id&&x.type=='TRANSFER');if(found)inv=Object.assign(inv,found);}
  TR={id:id||'',tab:'items',status:inv.status||'draft',log:(inv.log||[]).slice(),att:(inv.att||[]).slice(),items:(inv.items||[]).map(x=>Object.assign({received:x.qty},x))};if(!TR.items.length)TR.items=[trEmptyRow()];
  window._trInv=inv;
  const actions=`<button class="btn o" title="رجوع" onclick="go('transfers')">↩️</button> <button class="btn g" title="حفظ" onclick="trSave()">💾</button> <button class="btn o" title="طباعة" onclick="trPrint()">🖨️</button>${inv.no?` <span class="pill">${esc(inv.no)}</span>`:''}`;
- page((id?'✏️ تعديل تحويل':'➕ تحويل جديد'),actions,`
+ const tsw=window._trSwitch||[];
+ const switchBar=(tsw.length>1)?`<div class="card" style="padding:8px 10px"><b style="font-size:12px">التحويلات المفتوحة:</b> <div class="chips" style="display:inline-flex;margin-right:6px">${tsw.map(s=>`<button class="${s.id==(id||'')?'on':''}" title="تحويل ${esc(s.no)}" onclick="trOpen('${s.id}',true)">${esc(s.no||'—')}</button>`).join('')}</div></div>`:'';
+ page((id?'✏️ تعديل تحويل':'➕ تحويل جديد'),actions,switchBar+`
   <div class="card"><div class="grid3">
    <div><label>من فرع (المصدر)</label><select id="tr_from" onchange="trRecalcSrc();trRows()">${branchOptReq(inv.fromBranch)}</select></div>
    <div><label>إلى فرع (المستودع الهدف)</label><select id="tr_to">${branchOptReq(inv.toBranch)}</select></div>
@@ -939,7 +943,7 @@ async function trAdvance(action){if(!TR.id)return toast('احفظ السند أ�
  toast('✅ '+(DOC_ACTION_LABEL[action]||action));trRenderLog();
 }
 function trRenderItems(){
- $('#trbody').innerHTML=`<div class="card"><div class="bar"><input id="tr_q" placeholder="🔍 امسح الباركود أو ابحث ثم Enter" onkeydown="if(event.key=='Enter')trScan()" oninput="trSuggest()" style="flex:1"><button class="btn" onclick="trScan()">➕ إضافة</button><button class="btn o" onclick="trAddEmpty()">➕ سطر</button><button class="btn o" onclick="trExportRows()">📄 تصدير</button><button class="btn o" onclick="trImport()">📥 استيراد</button><button class="btn o" onclick="trTemplate()">نموذج</button></div>
+ $('#trbody').innerHTML=`<div class="card"><div class="bar"><input id="tr_q" placeholder="🔍 امسح الباركود أو ابحث ثم Enter" onkeydown="if(event.key=='Enter')trScan()" oninput="trSuggest()" style="flex:1"><button class="btn" title="إضافة الصنف" onclick="trScan()">➕</button><button class="btn o" title="إضافة سطر فارغ" onclick="trAddEmpty()">⊞</button><button class="btn o" title="تصدير إلى Excel" onclick="trExportRows()">📤</button><button class="btn o" title="استيراد من Excel" onclick="trImport()">📥</button><button class="btn o" title="تنزيل نموذج Excel" onclick="trTemplate()">🧾</button></div>
    <div id="tr_sug" class="plist" style="margin-top:8px;max-height:24vh"></div>
    <div style="overflow:auto;margin-top:10px"><table><tr><th>الصنف</th><th>الكمية</th><th>الكمية المستلمة</th><th>رصيد الفرع المصدر</th><th>التكلفة</th><th>إجمالي التكلفة</th><th>الضريبة %</th><th>الإجمالي بالضريبة</th><th></th></tr><tbody id="tr_rows"></tbody></table></div>
    <label style="margin-top:8px">ملاحظة</label><input id="tr_note" value="${esc((window._trInv||{}).note||'')}">
