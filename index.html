@@ -109,7 +109,7 @@ async function kvSet(k,v){return dbPut('kv',k,{v});}
 function stripMeta(o){const c=Object.assign({},o);delete c._id;delete c._updated;return c;}
 
 // ============================ BOOT ============================
-cfgLoad();boot();
+cfgLoad();setTimeout(boot,0);
 async function boot(){
  if(!ST.url||!ST.key)return screenConfig();
  if(!ST.token)return screenLogin();
