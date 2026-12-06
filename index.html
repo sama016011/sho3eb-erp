@@ -53,10 +53,10 @@ tr.sel td{background:#dbeafe}
 #top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 #top h2{margin:0;flex:1;font-size:20px}
 .pill{background:var(--bg2);border-radius:20px;padding:4px 12px;font-size:12px}
-#trtabs{margin-bottom:-1px;gap:4px;position:relative;z-index:1}
-#trtabs button{border-radius:12px 12px 0 0}
-#trtabs button.on{background:#fff;border:1px solid var(--bd);border-bottom-color:#fff;color:var(--p);font-weight:800}
-#trbody>.card:first-child{border-top-right-radius:0}
+#trtabs,#dtabs{margin-bottom:-1px;gap:4px;position:relative;z-index:1}
+#trtabs button,#dtabs button{border-radius:12px 12px 0 0}
+#trtabs button.on,#dtabs button.on{background:#fff;border:1px solid var(--bd);border-bottom-color:#fff;color:var(--p);font-weight:800}
+#trbody>.card:first-child,#docbody>.card:first-child{border-top-right-radius:0}
 .center{max-width:430px;margin:7vh auto;padding:0 16px}
 .logo{font-size:30px;font-weight:900;color:var(--p);text-align:center;letter-spacing:1px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 18px;border-radius:12px;z-index:9999;font-size:14px;box-shadow:0 4px 20px #0004}
@@ -91,7 +91,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.06-D';
+const BUILD='2026.12.06-E';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
@@ -505,19 +505,27 @@ async function invoiceList(type,title){
  const invs=(await dbList('invoice')).filter(i=>i.type==type);ST.cache.invoice=null;
  const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
  const editable=!!DOCS[type];window._invList=invs;window._invType=type;
- const act=(editable&&canDoc('create')?`<button class="btn" onclick="openDoc('${type}')">➕ ${DOCS[type].label} جديد</button> `:'')+`<button class="btn o" onclick="invExport()">📊 تصدير</button> <button class="btn o" onclick="window.print()">🖨️ طباعة</button>`;
+ const act=(editable&&canDoc('create')?`<button class="btn" title="سند جديد" onclick="openDoc('${type}')">➕ جديد</button> `:'')
+   +(editable?`<button class="btn o" title="تعديل المحدد (يمكن تحديد أكثر من سند والتبديل بينهم)" onclick="invEditSel()">✏️</button> `:'')
+   +`<button class="btn r" title="حذف المحدد" onclick="invDelSel()">🗑️</button> <button class="btn o" title="تصدير إلى Excel" onclick="invExport()">📊</button> <button class="btn o" title="طباعة" onclick="window.print()">🖨️</button>`;
  page(title,act,`
-  <div class="card" style="overflow:auto"><table><tr><th>الرقم</th><th>التاريخ</th><th>الموقع</th><th>${(DOCS[type]&&DOCS[type].party=='SUPPLIER')?'المورد':'العميل'}</th><th>الإجمالي</th><th>المدفوع</th><th>الحالة</th><th></th></tr>
-  ${invs.map(i=>`<tr><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.branchId))}</td><td>${esc(i.partyName||(type=='POS'?'عميل نقاط بيع':'—'))}</td><td>${m(i.total)}</td><td>${m(i.paid)}</td><td><span class="pill">${docStatusLabel(i.status)}</span></td>
-   <td><button class="btn o s" onclick='invView("${i._id}")'>👁️</button> ${editable?`<button class="btn o s" onclick='openDoc("${type}","${i._id}")'>✏️</button>`:''} <button class="btn r s" onclick="invDel('${i._id}','${type}')">🗑️</button></td></tr>`).join('')||`<tr><td colspan="8" class="muted">لا توجد فواتير</td></tr>`}
-  </table><p class="muted">${invs.length} فاتورة • الإجمالي ${m(invs.reduce((s,i)=>s+(+i.total||0),0))}</p></div>`);
+  <div class="card" style="overflow:auto"><table><tr><th><input type="checkbox" title="تحديد الكل" onclick="invCkAll(this)" style="width:auto"></th><th>الرقم</th><th>التاريخ</th><th>الموقع</th><th>${(DOCS[type]&&DOCS[type].party=='SUPPLIER')?'المورد':'العميل'}</th><th>الإجمالي</th><th>المدفوع</th><th>الحالة</th><th></th></tr>
+  ${invs.map(i=>`<tr ondblclick='${editable?`openDoc("${type}","${i._id}")`:`invView("${i._id}")`}' style="cursor:pointer"><td><input type="checkbox" class="invck" value="${i._id}" onclick="event.stopPropagation()" style="width:auto"></td><td><b>${esc(i.no)}</b></td><td>${esc(dstr(i.date))}</td><td>${esc(branchName(i.branchId))}</td><td>${esc(i.partyName||(type=='POS'?'عميل نقاط بيع':'—'))}</td><td>${m(i.total)}</td><td>${m(i.paid)}</td><td><span class="pill">${docStatusLabel(i.status)}</span></td>
+   <td><button class="btn o s" title="عرض" onclick='event.stopPropagation();invView("${i._id}")'>👁️</button> ${editable?`<button class="btn o s" title="تعديل" onclick='event.stopPropagation();openDoc("${type}","${i._id}")'>✏️</button>`:''} <button class="btn r s" title="حذف" onclick='event.stopPropagation();invDel("${i._id}","${type}")'>🗑️</button></td></tr>`).join('')||`<tr><td colspan="9" class="muted">لا توجد فواتير</td></tr>`}
+  </table><p class="muted">${invs.length} فاتورة • الإجمالي ${m(invs.reduce((s,i)=>s+(+i.total||0),0))} • حدِّد عدة سندات ثم «✏️» لفتحها والتبديل بينها، أو ضغطة مزدوجة على السطر للتعديل.</p></div>`);
 }
+function invCkAll(cb){document.querySelectorAll('.invck').forEach(c=>c.checked=cb.checked);}
+function invSelIds(){return [...document.querySelectorAll('.invck:checked')].map(c=>c.value);}
+function invEditSel(){const type=window._invType;if(!DOCS[type])return;const ids=invSelIds();if(!ids.length)return toast('حدِّد سندًا واحدًا على الأقل');if(ids.length==1)return openDoc(type,ids[0]);openDocMulti(type,ids);}
+function invDelSel(){const type=window._invType;const ids=invSelIds();if(!ids.length)return toast('حدِّد سندًا واحدًا على الأقل');if(!confirm('حذف '+ids.length+' سند؟'))return;(async()=>{for(const id of ids){try{await dbDel('invoice',id)}catch(e){}}toast('🗑️ تم حذف '+ids.length+' سند');go(listPageFor(type));})();}
+function openDocMulti(type,ids){const list=window._invList||[];window._docSwitch=ids.map(id=>{const r=list.find(x=>x._id==id)||{};return {type,id,no:r.no||id};});openDoc(type,ids[0],true);}
 function invExport(){const invs=window._invList||[];if(!invs.length)return toast('لا توجد بيانات');const sup=DOCS[window._invType]&&DOCS[window._invType].party=='SUPPLIER';
  csvDownload((DOCS[window._invType]||{label:'سندات'}).label,[['الرقم','التاريخ','الموقع',sup?'المورد':'العميل','الإجمالي','المدفوع','الحالة'],...invs.map(i=>[i.no,dstr(i.date),branchName(i.branchId),i.partyName||'',i.total||0,i.paid||0,docStatusLabel(i.status)])]);
 }
 
 let DOC={type:'',id:'',items:[],att:[],log:[],status:'draft',tab:'items',source:'',srcMode:''};
-async function openDoc(type,id){
+async function openDoc(type,id,keep){
+ if(!keep)window._docSwitch=null;
  const cfg=DOCS[type];const [prods,parties,bs,allInv]=await Promise.all([dbList('product'),dbList('party'),dbList('branch'),dbList('invoice')]);
  ST.cache.product=prods;ST.cache.branch=bs;window._branches=bs;window._docProds=prods.filter(p=>p.active!==false);window._docAllInv=allInv;
  const pl=parties.filter(p=>cfg.party=='SUPPLIER'?p.type=='SUPPLIER':p.type!='SUPPLIER');window._docParties=pl;
@@ -528,7 +536,9 @@ async function openDoc(type,id){
  window._docInv=inv;
  const actions=`<button class="btn o" title="رجوع" onclick="go('${listPageFor(type)}')">↩️</button> <button class="btn g" title="حفظ" onclick="docSave()">💾</button> <button class="btn o" title="طباعة" onclick="docPrint()">🖨️</button>${inv.no?` <span class="pill">${esc(inv.no)}</span>`:''}`;
  const srcHtml=cfg.src?`<div><label>مصدر السند</label><select id="d_srcmode" onchange="docSrcMode()">${cfg.src.map(s=>`<option value="${s[0]}" ${DOC.srcMode==s[0]?'selected':''}>${s[1]}</option>`).join('')}</select></div><div id="d_srcpickwrap" style="${DOC.srcMode?'':'display:none'}"><label>رقم المصدر</label><select id="d_srcpick" onchange="docLoadSrc()"><option value="">— اختر —</option></select></div>`:'';
- page((id?'✏️ تعديل ':'➕ ')+cfg.label,actions,`
+ const sw=window._docSwitch||[];
+ const switchBar=(sw.length>1)?`<div class="card" style="padding:8px 10px"><b style="font-size:12px">السندات المفتوحة:</b> <div class="chips" style="display:inline-flex;margin-right:6px">${sw.map(s=>`<button class="${s.id==(id||'')?'on':''}" title="${esc(cfg.label)} ${esc(s.no)}" onclick="openDoc('${s.type}','${s.id}',true)">${esc(s.no||'—')}</button>`).join('')}</div></div>`:'';
+ page((id?'✏️ تعديل ':'➕ ')+cfg.label,actions,switchBar+`
   <div class="card"><div class="grid3">
     <div><label>${cfg.party=='SUPPLIER'?'المورد':'العميل'}</label><select id="d_party" onchange="docFillSrcPick()"><option value="">${type=='POS'?'عميل نقدي':'— اختر —'}</option>${pl.map(p=>`<option value="${p._id}" ${inv.party==p._id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
     <div><label>الموقع (الفرع)</label><select id="d_branch">${branchOptions(inv.branchId)}</select></div>
@@ -539,12 +549,12 @@ async function openDoc(type,id){
   <div id="docbody"></div>`);
  docFillSrcPick();docTab('items');
 }
-function listPageFor(t){return ({SALE:'sales',PURCHASE:'purchases',SRETURN:'sreturns',QUOTE:'quotes',QORDER:'porders',PRETURN:'preturns',POSRETURN:'posreturns'}[t]||'sales');}
+function listPageFor(t){return ({SALE:'sales',PURCHASE:'purchases',SRETURN:'sreturns',QUOTE:'quotes',QORDER:'porders',PRETURN:'preturns',POS:'posinv',POSRETURN:'posreturns'}[t]||'sales');}
 function docTab(t){if($('#d_note')&&window._docInv)window._docInv.note=$('#d_note').value;DOC.tab=t;
  document.querySelectorAll('#dtabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab==t));
  t=='att'?docRenderAttach():(t=='log'?docRenderLog():docRenderItems());}
 function docRenderItems(){const cfg=DOCS[DOC.type];const iv=window._docInv||{};
- $('#docbody').innerHTML=`<div class="card"><div class="bar"><input id="d_q" placeholder="🔍 أضف صنفًا بالاسم أو الباركود ثم Enter" onkeydown="if(event.key=='Enter')docScan()" oninput="docSuggest()" style="flex:1"><button class="btn" onclick="docScan()">➕ إضافة</button><button class="btn o" onclick="docAddEmpty()">➕ سطر</button><button class="btn o" onclick="docExportRows()">📄 تصدير</button><button class="btn o" onclick="docImport()">📥 استيراد</button><button class="btn o" onclick="docTemplate()">نموذج</button></div>
+ $('#docbody').innerHTML=`<div class="card"><div class="bar"><input id="d_q" placeholder="🔍 أضف صنفًا بالاسم أو الباركود ثم Enter" onkeydown="if(event.key=='Enter')docScan()" oninput="docSuggest()" style="flex:1"><button class="btn" title="إضافة الصنف" onclick="docScan()">➕</button><button class="btn o" title="إضافة سطر فارغ" onclick="docAddEmpty()">⊞</button><button class="btn o" title="تصدير إلى Excel" onclick="docExportRows()">📤</button><button class="btn o" title="استيراد من Excel" onclick="docImport()">📥</button><button class="btn o" title="تنزيل نموذج Excel" onclick="docTemplate()">🧾</button></div>
    <div id="d_sug" class="plist" style="margin-top:8px;max-height:24vh"></div>
    <div style="overflow:auto;margin-top:10px"><table><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th></th></tr><tbody id="d_rows"></tbody></table></div></div>
   <div class="card"><div class="grid3">
