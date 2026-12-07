@@ -32,7 +32,7 @@ tr.sel td{background:#dbeafe}
 .muted{color:var(--mut);font-size:13px}
 .ok{color:var(--ok)}.low{color:var(--low)}
 .tag{background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 6px;font-size:11px}
-#app{display:flex;min-height:100vh}
+#app{display:flex;height:100vh;overflow:hidden}
 #app.posfull #side{display:none!important}#app.posfull #main{padding:8px}
 #side{width:235px;background:#0b3b38;color:#cbeee9;flex-shrink:0;padding:10px;overflow-y:auto}
 #side h1{font-size:18px;color:#fff;margin:6px 10px 4px}
@@ -41,7 +41,7 @@ tr.sel td{background:#dbeafe}
 .nav:hover{background:#114d48}.nav.on{background:var(--p);color:#fff;font-weight:700}
 .navgrp{font-size:11px;color:#6fb9b0;margin:12px 10px 4px;font-weight:700;cursor:pointer;display:flex;justify-content:space-between;align-items:center;user-select:none}
 .navgrp:hover{color:#bfeee7}.navgrp .arr{font-size:12px}
-#apptop{display:flex;align-items:center;justify-content:space-between;gap:12px;background:linear-gradient(135deg,var(--p),#115e59);color:#fff;padding:10px 18px;border-radius:12px;margin-bottom:14px;box-shadow:0 2px 10px #0002}
+#apptop{display:flex;align-items:center;justify-content:space-between;gap:12px;background:linear-gradient(135deg,var(--p),#115e59);color:#fff;padding:10px 18px;border-radius:12px;margin-bottom:14px;box-shadow:0 2px 10px #0002;position:sticky;top:0;z-index:40}
 #apptop .apptitle{display:flex;align-items:center;gap:10px;font-size:16px}
 #apptop #clock{font-size:14px;font-weight:700;background:#ffffff22;padding:6px 12px;border-radius:10px;white-space:nowrap}
 .noprint{}
@@ -50,7 +50,7 @@ tr.sel td{background:#dbeafe}
 .label .ln{font-size:10px;color:#555}.label .lnm{font-size:12px;font-weight:700;margin:2px 0;min-height:30px}
 .label .lpr{font-size:16px;font-weight:800;color:var(--p)}.label .lsku{font-size:10px;color:#888}
 @media print{#apptop,#side,#top,.noprint{display:none!important}.modal{position:static;background:#fff}.box{box-shadow:none;max-height:none;width:auto}body{background:#fff}}
-#main{flex:1;padding:16px 20px;overflow-x:hidden}
+#main{flex:1;padding:16px 20px;overflow-y:auto;overflow-x:hidden}
 #top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 #top h2{margin:0;flex:1;font-size:20px}
 .pill{background:var(--bg2);border-radius:20px;padding:4px 12px;font-size:12px}
@@ -78,7 +78,7 @@ tr.sel td{background:#dbeafe}
 .modal{position:fixed;inset:0;background:#0007;display:none;align-items:center;justify-content:center;z-index:999;padding:16px}
 .modal.on{display:flex}
 .mbox{background:#fff;border-radius:16px;padding:20px;max-width:640px;width:100%;max-height:92vh;overflow:auto}
-@media(max-width:760px){#app{flex-direction:column}#side{width:100%;display:flex;flex-wrap:wrap;gap:4px}#side h1,#side .co,.navgrp{width:100%}.nav{width:auto}.pos{grid-template-columns:1fr}.grid2,.grid3{grid-template-columns:1fr}}
+@media(max-width:760px){#app{flex-direction:column;height:auto;overflow:visible}#side{width:100%;display:flex;flex-wrap:wrap;gap:4px;overflow:visible}#main{overflow:visible}#side h1,#side .co,.navgrp{width:100%}.nav{width:auto}.pos{grid-template-columns:1fr}.grid2,.grid3{grid-template-columns:1fr}}
 @media print{#side,#top .btn{display:none!important}#main{padding:0}}
 </style>
 </head>
@@ -100,7 +100,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.07-AM';
+const BUILD='2026.12.07-AN';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
@@ -585,7 +585,8 @@ PAGES.products=async function(){
  if(window._prodForm!==undefined&&window._prodForm!==null)return prodFormView(window._prodForm);
  page('📦 الأصناف',`<button class="btn" title="صنف جديد" onclick="prodNew()">➕</button> <button class="btn r" title="حذف المحدد" onclick="prodDelSel()">🗑️</button> <button class="btn o" title="تصدير إلى Excel" onclick="prodExport()">📤</button> <button class="btn o" title="استيراد من Excel" onclick="prodImport()">📥</button> <button class="btn o" title="تنزيل نموذج Excel" onclick="prodTemplate()">🧾</button> <button class="btn o" title="استيراد صور الأصناف (اسم الصورة = الباركود)" onclick="prodImgImport()">🖼️</button>`,`
   <div class="bar"><input id="p_q" placeholder="🔍 بحث بالاسم أو الباركود" oninput="filtProducts()" style="flex:1;min-width:200px">
-   <select id="p_f" onchange="filtProducts()"><option value="">كل الأنواع</option><option value="s">أصناف البيع</option><option value="r">خامات التصنيع</option><option value="l">الناقصة</option></select></div>
+   <select id="p_f" onchange="filtProducts()"><option value="">كل الأنواع</option><option value="s">أصناف البيع</option><option value="r">خامات التصنيع</option><option value="l">الناقصة</option></select>
+   <span class="pill" id="p_count" style="white-space:nowrap">📦 ${(window._prods||[]).length} صنف</span></div>
   <div class="card" style="overflow:auto"><table><tr><th><input type="checkbox" title="تحديد الكل" onclick="prodCkAll(this)" style="width:auto"></th><th></th><th>الاسم</th><th>الباركود</th><th>التصنيف</th><th>نوع المادة</th><th>الوحدة</th><th>الماركة</th><th>التكلفة</th><th>سعر البيع</th><th>الضريبة</th><th>الرصيد</th><th></th></tr>
   <tbody id="p_rows"></tbody></table></div>`);
  filtProducts();
@@ -595,6 +596,7 @@ function filtProducts(){const q=($('#p_q')?.value||'').trim().toLowerCase();cons
  const l=(window._prods||[]).filter(p=>(!q||(p.name||'').toLowerCase().includes(q)||(p.sku||'').toLowerCase().includes(q))&&(!f||(f=='s'&&!p.raw)||(f=='r'&&p.raw)||(f=='l'&&p.track!==false&&(+p.stock||0)<=(+p.min||0))));
  $('#p_rows').innerHTML=l.map(p=>`<tr><td><input type="checkbox" class="prodck" value="${p._id}" style="width:auto"></td><td>${thumb(p)}</td><td><b>${esc(p.name)}</b>${p.active===false?' <span class="pill">موقوف</span>':''}</td><td class="muted">${esc(p.sku||'')}</td><td>${p.raw?'🧱 خامة':esc(p.category||'')}</td><td>${esc(p.material||'')}</td><td>${esc(p.unit||'')}</td><td>${esc(p.brand||'')}</td><td>${m(p.cost)}</td><td><b>${m(p.price)}</b></td><td>${p.taxable!==false?'نعم':'لا'}</td><td class="${p.track!==false&&(+p.stock||0)<=(+p.min||0)?'low':''}">${p.track!==false?n2(p.stock||0):'—'}</td>
  <td><button class="btn o s" title="تعديل" onclick='prodEdit(${JSON.stringify(p._id)})'>✏️</button> <button class="btn r s" title="حذف" onclick="prodDel('${p._id}')">🗑️</button></td></tr>`).join('')||'<tr><td colspan="13" class="muted">لا توجد أصناف</td></tr>';
+ const tot=(window._prods||[]).length;const pc=$('#p_count');if(pc)pc.textContent='📦 '+(l.length==tot?(tot+' صنف'):(l.length+' من '+tot+' صنف'));
 }
 function prodExport(){const l=window._prods||[];const head=['الاسم','الباركود','التصنيف','نوع المادة','الوحدة','الماركة','التكلفة','السعر','الضريبة','الرصيد','حد الطلب'];
  csvDownload('الأصناف',[head,...l.map(p=>[p.name,p.sku||'',p.category||'',p.material||'',p.unit||'',p.brand||'',p.cost||0,p.price||0,(p.taxable!==false?'نعم':'لا'),p.stock||0,p.min||0])]);}
@@ -646,12 +648,19 @@ async function prodDelSel(){const ids=prodSelIds();if(!ids.length)return toast('
 function prodTemplate(){csvDownload('نموذج_الأصناف',[['الاسم','الباركود','التصنيف','نوع المادة','الوحدة','الماركة','التكلفة','السعر','الضريبة','الرصيد','حد الطلب']]);}
 function ensureClass(list,name,prefix,cat){name=(''+(name==null?'':name)).trim();if(!name)return false;const ex=list.find(o=>((o&&o.name!=null?o.name:o)||'')==name);if(ex){if(cat!=null&&cat!==''&&!ex.cat)ex.cat=cat;return false;}let max=0;list.forEach(o=>{const mm=(''+((o&&o.code)||'')).match(/(\d+)\s*$/);if(mm)max=Math.max(max,+mm[1]);});const o={code:prefix+String(max+1).padStart(3,'0'),name};if(cat!=null&&cat!=='')o.cat=cat;list.push(o);return true;}
 function taxFromCell(v){const s=(''+(v==null?'':v)).trim().toLowerCase();if(s==='')return true;if(['0','لا','معفي','معفى','no','false','بدون'].includes(s))return false;return true;}
+function impProgress(title,done,total,note){const pct=total?Math.round(done/total*100):100;const bar=document.getElementById('imp_bar');
+ if(bar){bar.style.width=pct+'%';bar.textContent=pct+'%';const d=document.getElementById('imp_done');if(d)d.textContent=done;const nn=document.getElementById('imp_note');if(nn&&note!=null)nn.textContent=note;return;}
+ openM(`<h3>⬆️ ${esc(title)}</h3><p class="muted">إجمالي الأصناف بالملف: <b>${total}</b> • تم التحميل: <b id="imp_done">${done}</b> / ${total}</p>
+  <div style="background:var(--bg2);border-radius:10px;height:22px;overflow:hidden"><div id="imp_bar" style="height:100%;width:${pct}%;background:var(--p);transition:width .15s;text-align:center;color:#fff;font-size:12px;font-weight:800;line-height:22px">${pct}%</div></div>
+  <p class="muted" id="imp_note" style="margin-top:6px"></p>`);}
 function prodImport(){pickCsv(rows=>{(async()=>{let a=0,u=0;const list=window._prods||[];
+ const data0=rows.slice(1);const total=data0.filter(c=>(''+(c[0]||'')).trim()).length;
+ impProgress('استيراد الأصناف',0,total);await new Promise(r=>setTimeout(r,30));
  // load classifications to auto-code them from the same file
  const cats=norm(await kvGet('cats',[])),mats=norm(await kvGet('mats',[])),brands=norm(await kvGet('brands',[])),units=norm(await kvGet('units',[]));
  function norm(x){return (x||[]).map(o=>typeof o=='string'?{name:o}:Object.assign({},o));}
- let chC=false,chM=false,chB=false,chU=false;
- for(const c of rows.slice(1)){const name=(''+(c[0]||'')).trim();if(!name)continue;const sku=(''+(c[1]||'')).trim();
+ let chC=false,chM=false,chB=false,chU=false,done=0;
+ for(const c of data0){const name=(''+(c[0]||'')).trim();if(!name)continue;const sku=(''+(c[1]||'')).trim();
   const category=(''+(c[2]||'')).trim(),material=(''+(c[3]||'')).trim(),unit=(''+(c[4]||'')).trim(),brand=(''+(c[5]||'')).trim();
   if(ensureClass(cats,category,'C',null))chC=true;
   if(ensureClass(mats,material,'M',category))chM=true;
@@ -659,10 +668,12 @@ function prodImport(){pickCsv(rows=>{(async()=>{let a=0,u=0;const list=window._p
   if(ensureClass(units,unit,'U',null))chU=true;
   const ex=sku?list.find(x=>(x.sku||'').trim()==sku):null;
   const data={name,sku,category,material,unit,brand,cost:+c[6]||0,price:+c[7]||0,taxable:taxFromCell(c[8]),stock:+c[9]||0,min:+c[10]||0,raw:false,track:true,active:true};
-  if(ex){await dbPut('product',ex._id,Object.assign(stripMeta(ex),data));u++;}else{await dbPut('product',null,data);a++;}}
+  if(ex){await dbPut('product',ex._id,Object.assign(stripMeta(ex),data));u++;}else{await dbPut('product',null,data);a++;}
+  done++;if(done%5==0||done==total)impProgress('استيراد الأصناف',done,total,name);}
  if(chC)await kvSet('cats',cats);if(chM)await kvSet('mats',mats);if(chB)await kvSet('brands',brands);if(chU)await kvSet('units',units);
  const added=(chC?1:0)+(chM?1:0)+(chB?1:0)+(chU?1:0);
- toast('استُورد '+a+' صنف'+(u?(' وحُدّث '+u):'')+(added?' • كُوِّدت التصنيفات تلقائيًا':''));PAGES.products();})();});}
+ impProgress('استيراد الأصناف',total,total,'اكتمل ✅');
+ setTimeout(()=>{closeM();toast('استُورد '+a+' صنف'+(u?(' وحُدّث '+u):'')+(added?' • كُوِّدت التصنيفات تلقائيًا':''));PAGES.products();},500);})();});}
 function fileStem(name){const base=(''+name).split('/').pop().split('\\').pop();const dot=base.lastIndexOf('.');return (dot>0?base.slice(0,dot):base).trim();}
 function isImgName(name){return /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);}
 function imgDownscale(blob,max){max=max||600;return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{try{let w=img.width,h=img.height;if(w>max||h>max){if(w>=h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(img,0,0,w,h);res(cv.toDataURL('image/jpeg',0.82));}catch(e){rej(e);}};img.onerror=rej;img.src=URL.createObjectURL(blob);});}
