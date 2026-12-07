@@ -106,7 +106,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.07-AR';
+const BUILD='2026.12.07-AS';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 function cfgLoad(){
@@ -526,7 +526,7 @@ function commShareTable(title,cols,rows){if(!rows||!rows.length)return toast('ل
 function invShareTbl(){const invs=window._invList||[];const sup=DOCS[window._invType]&&DOCS[window._invType].party=='SUPPLIER';const lbl=(DOCS[window._invType]||{label:'سندات'}).label;commShareTable(lbl,['الرقم','التاريخ','الموقع',sup?'المورد':'العميل','الإجمالي','المدفوع','الحالة'],invs.map(i=>[i.no,dstr(i.date),branchName(i.branchId),i.partyName||'',i.total||0,i.paid||0,docStatusLabel(i.status)]));}
 function trListShare(){const trs=window._trList||[];commShareTable('التحويلات',['الرقم','التاريخ','من فرع','إلى فرع','عدد الأصناف'],trs.map(i=>[i.no,dstr(i.date),branchName(i.fromBranch),branchName(i.toBranch),(i.items||[]).length]));}
 function mfListShare(){const all=window._mfOrders||[];const pn=id=>((window._mfProds||[]).find(p=>p._id==id)||{}).name||'';commShareTable('أوامر التصنيع',['الرقم','التاريخ','المنتج','الكمية','الحالة'],all.map(o=>[o.no,dstr(o.date),pn(o.productId),o.qty,docStatusLabel(o.status)]));}
-function srShareTbl(){const rows=window._srRows||[];commShareTable('تقرير رصيد المخزون',['الصنف','الباركود','المادة','الماركة','المؤكد','صرف غير مؤكد','المتوفر','إضافة غير مؤكد','الإجمالي'],rows.map(({p,r})=>[p.name,p.sku||'',p.material||'',p.brand||'',r.conf,r.uncOut,r.avail,r.uncIn,r.total]));}
+function srShareTbl(){const D=window._srData||{};if(D.mode=='each'){const E=window._srEach||{cols:[],rows:[]};commShareTable('رصيد الفروع',['الصنف','الباركود',...E.cols.map(c=>c.name),'الإجمالي'],E.rows.map(({p,cells,total})=>[p.name,p.sku||'',...cells,total]));return;}const rows=window._srRows||[];commShareTable('تقرير رصيد المخزون',['الصنف','الباركود','المادة','الماركة','المؤكد','صرف غير مؤكد','المتوفر','إضافة غير مؤكد','الإجمالي'],rows.map(({p,r})=>[p.name,p.sku||'',p.material||'',p.brand||'',r.conf,r.uncOut,r.avail,r.uncIn,r.total]));}
 function usersShare(){const l=window._users||[];commShareTable('قائمة المستخدمين',['المستخدم','الاسم','الهاتف','البريد','الوظيفة'],l.map(u=>[u.username,u.name||'',u.phone||'',u.email||'',u.job||'']));}
 function commTblExport(mid){const m=msgById(mid);if(!m||!m.tbl)return;csvDownload(m.tbl.title||'جدول',[m.tbl.cols,...m.tbl.rows]);}
 function commShareAtt(src,i){const o=(src=='TR'?TR:src=='MF'?MF:DOC);const a=(o.att||[])[i];if(!a)return;commShare({att:[a]},'مرفق: '+a.name);}
@@ -1332,37 +1332,68 @@ function srAgg(invs,isAll,fb){const map={};const get=pid=>map[pid]||(map[pid]={c
   for(const it of (i.items||[])){if(!it.productId)continue;const q=+it.qty||0;const a=get(it.productId);
    if(dir>0){if(confirmed)a.confNet+=q;else a.uncIn+=q;}else{if(confirmed)a.confNet-=q;else a.uncOut+=q;}}
  }return map;}
+function srAggEach(invs){const map={};const get=(pid,b)=>{const mp=map[pid]||(map[pid]={});return mp[b]||(mp[b]={confNet:0,uncOut:0,uncIn:0});};
+ for(const i of invs){const confirmed=srConfirmed(i);
+  if(i.type=='TRANSFER'){const outB=i.fromBranch||'',inB=i.toBranch||'';
+   for(const it of (i.items||[])){if(!it.productId)continue;const q=+it.qty||0;const ao=get(it.productId,outB),ai=get(it.productId,inB);
+    if(confirmed){ao.confNet-=q;ai.confNet+=q;}else{ao.uncOut+=q;ai.uncIn+=q;}}
+   continue;}
+  if(i.type=='MFG'){const b=i.branchId||'';
+   for(const it of (i.items||[])){if(!it.productId)continue;const q=+it.qty||0;const a=get(it.productId,b);if(confirmed)a.confNet-=q;else a.uncOut+=q;}
+   if(i.productId){const q=+i.produced||+i.qty||0;const a=get(i.productId,b);if(confirmed)a.confNet+=q;else a.uncIn+=q;}
+   continue;}
+  const dir=invStockDir(i.type);if(!dir)continue;const b=i.branchId||'';
+  for(const it of (i.items||[])){if(!it.productId)continue;const q=+it.qty||0;const a=get(it.productId,b);
+   if(dir>0){if(confirmed)a.confNet+=q;else a.uncIn+=q;}else{if(confirmed)a.confNet-=q;else a.uncOut+=q;}}
+ }return map;}
 PAGES.stockreport=async function(){
  const prods=(await dbList('product')).filter(p=>p.track!==false&&!p.raw);const invs=await dbList('invoice');const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
- const isAll=SRWH=='__all__';const fb=isAll?null:SRWH;const ag=srAgg(invs,isAll,fb);
- window._srData={prods,ag,isAll,bs};window._srProds=prods;
+ const mode=SRWH=='__each__'?'each':(SRWH=='__all__'?'all':'one');
+ const ag=mode=='each'?null:srAgg(invs,mode=='all',mode=='one'?SRWH:null);const eachMap=mode=='each'?srAggEach(invs):null;
+ window._srData={prods,ag,eachMap,mode,bs};window._srProds=prods;
  const cats=[...new Set(prods.map(p=>p.category).filter(Boolean))].sort();
- const whName=isAll?'كل المستودعات':(SRWH===''?'المستودع الرئيسي':branchName(SRWH));
+ const whName=mode=='each'?'كل الفروع (منفصلة)':(mode=='all'?'كل المستودعات':(SRWH===''?'المستودع الرئيسي':branchName(SRWH)));
  page('📊 تقرير رصيد المخزون',`<button class="btn o noprint" onclick="window.print()">🖨️ طباعة</button> <button class="btn o noprint" onclick="srExport()">📊 تصدير</button> <button class="btn o noprint" onclick="srShareTbl()">📤 إرسال</button>`,`
   <div class="bar noprint" style="flex-wrap:wrap;gap:8px">
-   <select onchange="SRWH=this.value;go('stockreport')" title="المستودع"><option value="__all__" ${isAll?'selected':''}>كل المستودعات</option><option value="" ${SRWH===''?'selected':''}>المستودع الرئيسي</option>${bs.map(b=>`<option value="${b._id}" ${SRWH==b._id?'selected':''}>${esc(b.name)}</option>`).join('')}</select>
+   <select onchange="SRWH=this.value;go('stockreport')" title="المستودع"><option value="__all__" ${mode=='all'?'selected':''}>كل المستودعات (مجمّع)</option><option value="__each__" ${mode=='each'?'selected':''}>كل الفروع (منفصلة)</option><option value="" ${SRWH===''?'selected':''}>المستودع الرئيسي</option>${bs.map(b=>`<option value="${b._id}" ${SRWH==b._id?'selected':''}>${esc(b.name)}</option>`).join('')}</select>
    <select onchange="SRCAT=this.value;srRender()" title="التصنيف"><option value="">كل التصنيفات</option>${cats.map(c=>`<option value="${esc(c)}" ${SRCAT==c?'selected':''}>${esc(c)}</option>`).join('')}</select>
    <select onchange="SRAVAIL=this.value;srRender()" title="العرض"><option value="all" ${SRAVAIL=='all'?'selected':''}>الكل</option><option value="avail" ${SRAVAIL=='avail'?'selected':''}>المتوفر فقط</option><option value="zero" ${SRAVAIL=='zero'?'selected':''}>الصفرية والسالبة</option></select>
    <input id="sr_q" placeholder="🔍 بحث بالاسم/الباركود/المادة/الماركة" value="${esc(SRQ)}" oninput="SRQ=this.value;srRender(true)" style="flex:1;min-width:200px">
    <span class="pill">🏬 ${esc(whName)}</span></div>
   <div class="cards" id="sr_kpi"></div>
-  <div class="card" style="overflow:auto"><table><tr><th>الصنف</th><th>الباركود</th><th>التصنيف</th><th>المادة</th><th>الماركة</th><th>الوحدة</th><th>الرصيد المؤكد</th><th>صرف غير مؤكد</th><th>الرصيد المتوفر</th><th>إضافة غير مؤكد</th><th>إجمالي الكمية</th><th>التكلفة</th><th>قيمة التكلفة</th></tr>
-   <tbody id="sr_body"></tbody></table></div>`);
+  <div class="card" style="overflow:auto" id="sr_table"></div>`);
  srRender();
 }
-function srRender(keepFocus){const D=window._srData;if(!D)return;const {prods,ag,isAll}=D;
- const rowOf=p=>{const a=ag[p._id]||{confNet:0,uncOut:0,uncIn:0};const conf=isAll?(+p.stock||0):a.confNet;const avail=conf-a.uncOut;return {conf,uncOut:a.uncOut,avail,uncIn:a.uncIn,total:avail+a.uncIn};};
+function srRender(keepFocus){const D=window._srData;if(!D)return;const {prods,ag,eachMap,mode,bs}=D;
  const q=(SRQ||'').trim().toLowerCase();
- let rows=prods.filter(p=>(!SRCAT||p.category==SRCAT)&&(!q||((p.name||'')+' '+(p.sku||'')+' '+(p.material||'')+' '+(p.brand||'')).toLowerCase().includes(q))).map(p=>({p,r:rowOf(p)}));
- if(SRAVAIL=='avail')rows=rows.filter(x=>x.r.avail>0);else if(SRAVAIL=='zero')rows=rows.filter(x=>x.r.avail<=0);
- rows.sort((a,b)=>(a.p.category||'').localeCompare(b.p.category||'','ar')||(a.p.name||'').localeCompare(b.p.name||'','ar'));
- window._srRows=rows;
- const tAvail=rows.reduce((s,x)=>s+x.r.avail,0),tCost=rows.reduce((s,x)=>s+x.r.avail*(+x.p.cost||0),0),tOut=rows.reduce((s,x)=>s+x.r.uncOut,0),tIn=rows.reduce((s,x)=>s+x.r.uncIn,0);
- const kp=$('#sr_kpi');if(kp)kp.innerHTML=`${kpi('📦 عدد الأصناف',rows.length)}${kpi('✅ إجمالي المتوفر',n2(tAvail))}${kpi('⬇️ صرف غير مؤكد',n2(tOut),'low')}${kpi('⬆️ إضافة غير مؤكد',n2(tIn),'ok')}${kpi('💰 قيمة التكلفة',m(tCost))}`;
- const tb=$('#sr_body');if(tb)tb.innerHTML=(rows.map(({p,r})=>`<tr class="${r.avail<=0?'low':''}"><td>${esc(p.name)}</td><td class="muted">${esc(p.sku||'')}</td><td>${esc(p.category||'')}</td><td>${esc(p.material||'')}</td><td>${esc(p.brand||'')}</td><td>${esc(p.unit||'')}</td><td>${n2(r.conf)}</td><td class="${r.uncOut?'low':''}">${r.uncOut?n2(r.uncOut):'—'}</td><td><b>${n2(r.avail)}</b></td><td class="${r.uncIn?'ok':''}">${r.uncIn?n2(r.uncIn):'—'}</td><td><b>${n2(r.total)}</b></td><td>${m(p.cost)}</td><td>${m(r.avail*(+p.cost||0))}</td></tr>`).join('')||'<tr><td colspan="13" class="muted">لا توجد أصناف</td></tr>')+`<tr style="font-weight:900;background:var(--bg2)"><td colspan="6">الإجمالي العام</td><td></td><td>${n2(tOut)}</td><td>${n2(tAvail)}</td><td>${n2(tIn)}</td><td>${n2(tAvail+tIn)}</td><td></td><td>${m(tCost)}</td></tr>`;
+ let list=prods.filter(p=>(!SRCAT||p.category==SRCAT)&&(!q||((p.name||'')+' '+(p.sku||'')+' '+(p.material||'')+' '+(p.brand||'')).toLowerCase().includes(q)));
+ list.sort((a,b)=>(a.category||'').localeCompare(b.category||'','ar')||(a.name||'').localeCompare(b.name||'','ar'));
+ const kp=$('#sr_kpi'),tbl=$('#sr_table');
+ if(mode=='each'){
+  const cols=[{id:'',name:'المستودع الرئيسي'}].concat(bs.map(b=>({id:b._id,name:b.name})));
+  let rows=list.map(p=>{const em=eachMap[p._id]||{};let sb=0;for(const b in em){if(b!=='')sb+=em[b].confNet;}const mainConf=(+p.stock||0)-sb;
+   const cells=cols.map(c=>{const a=em[c.id]||{confNet:0,uncOut:0,uncIn:0};const conf=c.id===''?mainConf:a.confNet;return conf-a.uncOut;});
+   return {p,cells,total:cells.reduce((s,v)=>s+v,0)};});
+  if(SRAVAIL=='avail')rows=rows.filter(x=>x.total>0);else if(SRAVAIL=='zero')rows=rows.filter(x=>x.total<=0);
+  window._srEach={cols,rows};
+  const colTot=cols.map((c,i)=>rows.reduce((s,x)=>s+x.cells[i],0));const grand=rows.reduce((s,x)=>s+x.total,0);
+  if(kp)kp.innerHTML=`${kpi('📦 عدد الأصناف',rows.length)}${kpi('🏢 عدد الفروع',cols.length)}${kpi('✅ إجمالي المتوفر',n2(grand))}`;
+  if(tbl)tbl.innerHTML=`<table><tr><th>الصنف</th><th>الباركود</th><th>التصنيف</th><th>المادة</th><th>الماركة</th><th>الوحدة</th>${cols.map(c=>`<th>${esc(c.name)}</th>`).join('')}<th>الإجمالي</th></tr>${rows.map(({p,cells,total})=>`<tr class="${total<=0?'low':''}"><td>${esc(p.name)}</td><td class="muted">${esc(p.sku||'')}</td><td>${esc(p.category||'')}</td><td>${esc(p.material||'')}</td><td>${esc(p.brand||'')}</td><td>${esc(p.unit||'')}</td>${cells.map(v=>`<td class="${v<0?'low':''}">${n2(v)}</td>`).join('')}<td><b>${n2(total)}</b></td></tr>`).join('')||`<tr><td colspan="${7+cols.length}" class="muted">لا توجد أصناف</td></tr>`}<tr style="font-weight:900;background:var(--bg2)"><td colspan="6">الإجمالي العام</td>${colTot.map(v=>`<td>${n2(v)}</td>`).join('')}<td>${n2(grand)}</td></tr></table>`;
+ } else {
+  const isAll=mode=='all';
+  const rowOf=p=>{const a=ag[p._id]||{confNet:0,uncOut:0,uncIn:0};const conf=isAll?(+p.stock||0):a.confNet;const avail=conf-a.uncOut;return {conf,uncOut:a.uncOut,avail,uncIn:a.uncIn,total:avail+a.uncIn};};
+  let rows=list.map(p=>({p,r:rowOf(p)}));
+  if(SRAVAIL=='avail')rows=rows.filter(x=>x.r.avail>0);else if(SRAVAIL=='zero')rows=rows.filter(x=>x.r.avail<=0);
+  window._srRows=rows;
+  const tAvail=rows.reduce((s,x)=>s+x.r.avail,0),tCost=rows.reduce((s,x)=>s+x.r.avail*(+x.p.cost||0),0),tOut=rows.reduce((s,x)=>s+x.r.uncOut,0),tIn=rows.reduce((s,x)=>s+x.r.uncIn,0);
+  if(kp)kp.innerHTML=`${kpi('📦 عدد الأصناف',rows.length)}${kpi('✅ إجمالي المتوفر',n2(tAvail))}${kpi('⬇️ صرف غير مؤكد',n2(tOut),'low')}${kpi('⬆️ إضافة غير مؤكد',n2(tIn),'ok')}${kpi('💰 قيمة التكلفة',m(tCost))}`;
+  if(tbl)tbl.innerHTML=`<table><tr><th>الصنف</th><th>الباركود</th><th>التصنيف</th><th>المادة</th><th>الماركة</th><th>الوحدة</th><th>الرصيد المؤكد</th><th>صرف غير مؤكد</th><th>الرصيد المتوفر</th><th>إضافة غير مؤكد</th><th>إجمالي الكمية</th><th>التكلفة</th><th>قيمة التكلفة</th></tr>${rows.map(({p,r})=>`<tr class="${r.avail<=0?'low':''}"><td>${esc(p.name)}</td><td class="muted">${esc(p.sku||'')}</td><td>${esc(p.category||'')}</td><td>${esc(p.material||'')}</td><td>${esc(p.brand||'')}</td><td>${esc(p.unit||'')}</td><td>${n2(r.conf)}</td><td class="${r.uncOut?'low':''}">${r.uncOut?n2(r.uncOut):'—'}</td><td><b>${n2(r.avail)}</b></td><td class="${r.uncIn?'ok':''}">${r.uncIn?n2(r.uncIn):'—'}</td><td><b>${n2(r.total)}</b></td><td>${m(p.cost)}</td><td>${m(r.avail*(+p.cost||0))}</td></tr>`).join('')||'<tr><td colspan="13" class="muted">لا توجد أصناف</td></tr>'}<tr style="font-weight:900;background:var(--bg2)"><td colspan="6">الإجمالي العام</td><td></td><td>${n2(tOut)}</td><td>${n2(tAvail)}</td><td>${n2(tIn)}</td><td>${n2(tAvail+tIn)}</td><td></td><td>${m(tCost)}</td></tr></table>`;
+ }
  if(keepFocus){const i=$('#sr_q');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}}
 }
-function srExport(){const rows=window._srRows||[];const isAll=window._srData&&window._srData.isAll;const whName=isAll?'كل المستودعات':(SRWH===''?'المستودع الرئيسي':branchName(SRWH));
+function srExport(){const D=window._srData||{};
+ if(D.mode=='each'){const E=window._srEach||{cols:[],rows:[]};csvDownload('رصيد_الفروع_منفصلة',[['الصنف','الباركود','التصنيف','المادة','الماركة','الوحدة',...E.cols.map(c=>c.name),'الإجمالي'],...E.rows.map(({p,cells,total})=>[p.name,p.sku||'',p.category||'',p.material||'',p.brand||'',p.unit||'',...cells,total])]);return;}
+ const rows=window._srRows||[];const whName=D.mode=='all'?'كل المستودعات':(SRWH===''?'المستودع الرئيسي':branchName(SRWH));
  csvDownload('رصيد_المخزون_'+whName,[['الصنف','الباركود','التصنيف','المادة','الماركة','الوحدة','الرصيد المؤكد','صرف غير مؤكد','الرصيد المتوفر','إضافة غير مؤكد','إجمالي الكمية','التكلفة','قيمة التكلفة'],...rows.map(({p,r})=>[p.name,p.sku||'',p.category||'',p.material||'',p.brand||'',p.unit||'',r.conf,r.uncOut,r.avail,r.uncIn,r.total,+p.cost||0,r.avail*(+p.cost||0)])]);}
 
 // ---------- Branch transfers ----------
