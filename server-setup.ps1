@@ -162,7 +162,7 @@ function Beat($url) {
     host = $env:COMPUTERNAME; os = $os.Caption; cpu = ("" + $cpu.Name).Trim(); cores = $cpu.NumberOfLogicalProcessors
     ram_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1); ram_free_gb = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
     disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
-    db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = (Get-Process postgrest -ErrorAction SilentlyContinue) -ne $null
+    db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = (Get-Process postgrest -ErrorAction SilentlyContinue) -ne $null; api_port = $cfg.apiPort
   }
   $body = @{ _code = $cfg.code; _secret = $cfg.secret; _url = $url; _specs = $specs } | ConvertTo-Json -Depth 4 -Compress
   Invoke-RestMethod -Method Post -Uri ($cfg.main + '/rest/v1/rpc/erp_server_beat') -Headers @{ apikey = $cfg.mainKey; Authorization = ('Bearer ' + $cfg.mainKey) } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) | Out-Null

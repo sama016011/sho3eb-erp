@@ -572,3 +572,110 @@ grant execute on function erp_srv_export(text,uuid,text,int,int)       to anon, 
 grant execute on function erp_srv_import(text,uuid,text,jsonb)         to anon, authenticated;
 
 select 'server_schema_ok' as status;
+
+-- ===== POS edge servers (replica of one company on a local POS server). Safe to re-run =====
+create table if not exists erp_replicas (company_id uuid primary key, branch_id text, main_code text, created_at timestamptz not null default now());
+alter table erp_replicas enable row level security;
+
+create or replace function erp_company_here(_cid uuid) returns void language plpgsql security definer stable as $$
+declare sc text; mc text;
+begin
+  if _cid is null then return; end if;
+  if exists(select 1 from erp_replicas where company_id=_cid) then return; end if;
+  select server_code into sc from erp_companies where id=_cid;
+  mc := erp_my_code();
+  if sc = 'MOVING' then raise exception 'MOVED'; end if;
+  if sc is not null and mc is not null and sc<>mc then raise exception 'MOVED'; end if;
+end $$;
+
+create or replace function erp_srv_replica(_secret text,_company uuid,_op text,_rows jsonb default '{}'::jsonb)
+returns json language plpgsql security definer as $$
+declare r jsonb; n int := 0;
+begin
+  perform erp_srv_ok(_secret);
+  if _op='set' then
+    insert into erp_replicas(company_id,branch_id,main_code) values(_company,_rows->>'branch',_rows->>'main')
+      on conflict(company_id) do update set branch_id=excluded.branch_id, main_code=excluded.main_code;
+    return json_build_object('ok',true);
+  elsif _op='get' then
+    return (select row_to_json(x) from erp_replicas x where company_id=_company);
+  elsif _op='drop' then
+    delete from erp_docs where company_id=_company;
+    delete from erp_sessions where company_id=_company;
+    delete from erp_replicas where company_id=_company;
+    if not exists(select 1 from erp_companies where id=_company and server_code=erp_my_code()) then
+      delete from erp_users where company_id=_company;
+      delete from erp_companies where id=_company;
+    end if;
+    return json_build_object('ok',true);
+  elsif _op='docs' then
+    return coalesce((select json_agg(json_build_object('id',id,'data',data,'updated_at',updated_at))
+      from erp_docs where company_id=_company and collection=_rows->>'col'),'[]'::json);
+  elsif _op='kvput' then
+    insert into erp_docs(company_id,collection,id,data,updated_at) values(_company,'kv',_rows->>'k',jsonb_build_object('v',_rows->'v'),now())
+      on conflict(company_id,collection,id) do update set data=excluded.data, updated_at=now();
+    return json_build_object('ok',true);
+  end if;
+  raise exception 'BAD_PART';
+end $$;
+grant execute on function erp_srv_replica(text,uuid,text,jsonb) to anon, authenticated;
+
+-- ===== Company public website (read-only public API, only when published). Safe to re-run =====
+create or replace function erp_site_ok(_company uuid,_token text) returns jsonb language plpgsql security definer stable as $$
+declare w jsonb;
+begin
+  select data->'v' into w from erp_docs where company_id=_company and collection='kv' and id='website';
+  if w is not null and coalesce((w->>'published')::boolean,false) then return w; end if;
+  if _token is not null and exists(select 1 from erp_sessions s join erp_users u on u.id=s.user_id
+      where s.token=_token and s.expires_at>now() and u.company_id=_company) then return coalesce(w,'{}'::jsonb); end if;
+  return null;
+end $$;
+
+create or replace function erp_site_get(_company uuid,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; c erp_companies;
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null then return json_build_object('published',false); end if;
+  select * into c from erp_companies where id=_company;
+  return json_build_object('published',true,'site',w,'company',json_build_object('name',c.name,'logo',c.logo,'link',c.link),
+    'tax',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='tax'),
+    'cur',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='currency'),
+    'cats',(select coalesce(json_agg(json_build_object('c',cat,'n',n) order by cat),'[]'::json) from (
+        select data->>'category' cat, count(*) n from erp_docs where company_id=_company and collection='product'
+          and coalesce(data->>'active','true')<>'false' and coalesce(data->>'raw','false')<>'true' and coalesce(data->>'kind','sale') in ('sale','service')
+          and coalesce(data->>'web','')<>'hide' and coalesce(data->>'category','')<>''
+          and not (coalesce(w->'hideCats','[]'::jsonb) ? (data->>'category')) group by 1) x),
+    'branches',case when coalesce((w->>'showBranches')::boolean,false) then (select coalesce(json_agg(json_build_object('name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city')),'[]'::json)
+        from erp_docs where company_id=_company and collection='branch') else '[]'::json end);
+end $$;
+
+create or replace function erp_site_products(_company uuid,_q text,_cat text,_ids text[],_offset int,_limit int,_token text default null)
+returns json language plpgsql security definer stable as $$
+declare w jsonb;
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null or coalesce((w->>'showProducts')::boolean,true)=false then return '[]'::json; end if;
+  return coalesce((select json_agg(json_build_object('id',id,'name',data->>'name','price',data->'price','cat',data->>'category','brand',data->>'brand',
+      'unit',data->>'unit','sku',data->>'sku','img',coalesce((data->>'hasImg')::boolean,false) or (data ? 'img'),'tx',coalesce(data->>'taxable','true')<>'false',
+      'av',coalesce(data->>'track','true')='false' or coalesce((data->>'stock')::numeric,0)>0,'desc',data->>'webDesc') order by o)
+    from (select id,data,row_number() over (order by data->>'name') o from erp_docs where company_id=_company and collection='product'
+      and coalesce(data->>'active','true')<>'false' and coalesce(data->>'raw','false')<>'true' and coalesce(data->>'kind','sale') in ('sale','service')
+      and coalesce(data->>'web','')<>'hide' and not (coalesce(w->'hideCats','[]'::jsonb) ? coalesce(data->>'category',''))
+      and (_ids is null or id = any(_ids))
+      and (coalesce(_q,'')='' or data->>'name' ilike '%'||_q||'%' or data->>'sku'=_q)
+      and (coalesce(_cat,'')='' or data->>'category'=_cat)
+      and (coalesce((w->>'hideOut')::boolean,false)=false or coalesce(data->>'track','true')='false' or coalesce((data->>'stock')::numeric,0)>0)
+      order by data->>'name' offset coalesce(_offset,0) limit least(coalesce(_limit,24),60)) t),'[]'::json);
+end $$;
+
+create or replace function erp_site_imgs(_company uuid,_ids text[],_token text default null) returns json language plpgsql security definer stable as $$
+begin
+  if erp_site_ok(_company,_token) is null then return '[]'::json; end if;
+  return coalesce((select json_agg(json_build_object('id',p.id,'img',coalesce(i.data->>'img',p.data->>'img'))) from erp_docs p
+     left join erp_docs i on i.company_id=p.company_id and i.collection='pimg' and i.id=p.id
+     where p.company_id=_company and p.collection='product' and p.id = any(_ids[1:60]) and coalesce(p.data->>'web','')<>'hide'),'[]'::json);
+end $$;
+revoke execute on function erp_site_ok(uuid,text) from public, anon, authenticated;
+grant execute on function erp_site_get(uuid,text) to anon, authenticated;
+grant execute on function erp_site_products(uuid,text,text,text[],int,int,text) to anon, authenticated;
+grant execute on function erp_site_imgs(uuid,text[],text) to anon, authenticated;
