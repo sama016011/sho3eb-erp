@@ -106,36 +106,51 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.09-AV';
+const BUILD='2026.12.09-AW';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
+// السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
+const MAIN={code:'S1',kind:'supabase',url:DEFAULT_URL,key:DEFAULT_KEY,name:'Supabase السحابي'};
+ST.srv=MAIN;
+// الجلسة محفوظة لكل رابط على حدة (لا تختلط الشركات ولا لوحة المشرف في نفس المتصفح) وتبقى بعد تحديث الصفحة
+function sessKey(){return 'erp_s:'+(ST.companyParam?('c:'+ST.companyParam):'super');}
 function cfgLoad(){
- try{const c=JSON.parse(localStorage.getItem('erp_cfg')||'{}');ST.url=(c.url||'').replace(/\/$/,'');ST.key=c.key||''}catch(e){}
- if(!ST.url)ST.url=DEFAULT_URL;if(!ST.key)ST.key=DEFAULT_KEY;
- try{ST.companyParam=new URLSearchParams(location.search).get('c')||''}catch(e){ST.companyParam=''}
- // روابط الشركات: لا تُستعاد الجلسة تلقائيًا — تظهر نافذة الدخول دائمًا حتى لو حُفظت كلمة المرور بالمتصفح
- if(!ST.companyParam){try{const s=JSON.parse(localStorage.getItem('erp_session')||'{}');ST.token=s.token||'';ST.user=s.user||null;ST.company=s.company||null;ST.role=(s.user&&s.user.role)||'';ST.isSuper=!!(s.user&&s.user.is_super)}catch(e){}}
+ ST.url=DEFAULT_URL;ST.key=DEFAULT_KEY;
+ try{localStorage.removeItem('erp_session');localStorage.removeItem('erp_cfg');}catch(e){}
+ try{ST.companyParam=(new URLSearchParams(location.search).get('c')||'').trim()}catch(e){ST.companyParam=''}
+ try{const s=JSON.parse(localStorage.getItem(sessKey())||'{}');ST.token=s.token||'';ST.user=s.user||null;ST.company=s.company||null;ST.role=(s.user&&s.user.role)||'';ST.isSuper=!!(s.user&&s.user.is_super)}catch(e){}
 }
 function brandLogo(logo,size){return logo?`<img src="${logo}" alt="logo" style="max-height:${size||54}px;max-width:200px;object-fit:contain">`:`<div class="logo">${esc((ST.brand&&ST.brand.name)||'Sho3eb ERP')}</div>`}
 function loginBgLayer(){const bg=ST.brand&&ST.brand.loginBg;return bg?`<div style="position:fixed;inset:0;z-index:0;background:#0b3b38 url('${bg}') center center/cover no-repeat"></div>`:'';}
 function pwToggle(id,b){const p=$('#'+id);if(!p)return;p.type=p.type==='password'?'text':'password';b.textContent=p.type==='password'?'👁️':'🙈';}
 function fileToData(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(f)})}
 function scCopy(t){try{navigator.clipboard&&navigator.clipboard.writeText(t)}catch(e){}toast('📋 تم نسخ الرابط')}
-function cfgSave(){localStorage.setItem('erp_cfg',JSON.stringify({url:ST.url,key:ST.key}))}
-function sessionSave(){localStorage.setItem('erp_session',JSON.stringify({token:ST.token,user:ST.user,company:ST.company}))}
-function sessionClear(){ST.token='';ST.user=null;ST.company=null;ST.role='';localStorage.removeItem('erp_session')}
+function cfgSave(){}
+function sessionSave(){try{localStorage.setItem(sessKey(),JSON.stringify({token:ST.token,user:ST.user,company:ST.company,srv:ST.srv&&ST.srv.code}))}catch(e){}}
+function sessionClear(){ST.token='';ST.user=null;ST.company=null;ST.role='';try{localStorage.removeItem(sessKey())}catch(e){}}
 
 // ---- Supabase REST/RPC helper (anon key; auth via _token argument) ----
-function mapErr(msg){const M={USERNAME_TAKEN:'اسم المستخدم مستخدم بالفعل، اختر اسمًا آخر',BAD_CREDENTIALS:'اسم المستخدم أو كلمة المرور غير صحيحة',AUTH:'انتهت الجلسة — سجّل الدخول من جديد',FORBIDDEN:'لا تملك صلاحية لهذا الإجراء',CANT_DELETE_SELF:'لا يمكنك حذف حسابك الحالي',NOT_FOUND:'العنصر غير موجود',MISSING:'أكمل الحقول المطلوبة'};
+function mapErr(msg){const M={USERNAME_TAKEN:'اسم المستخدم مستخدم بالفعل، اختر اسمًا آخر',BAD_CREDENTIALS:'اسم المستخدم أو كلمة المرور غير صحيحة',AUTH:'انتهت الجلسة — سجّل الدخول من جديد',FORBIDDEN:'لا تملك صلاحية لهذا الإجراء',CANT_DELETE_SELF:'لا يمكنك حذف حسابك الحالي',NOT_FOUND:'العنصر غير موجود',MISSING:'أكمل الحقول المطلوبة',MOVED:'بيانات الشركة نُقلت إلى سيرفر آخر — أعد فتح الرابط',USER_LIMIT:'تم الوصول للحد الأقصى لعدد المستخدمين المسموح لهذه الشركة',LINK_TAKEN:'هذا الرابط مستخدم لشركة أخرى',SERVER_IN_USE:'لا يمكن حذف سيرفر عليه شركات — انقلها أولًا'};
  for(const k in M)if((''+msg).includes(k))return M[k];return msg;}
-async function sb(path,opts={}){
- const h=Object.assign({'apikey':ST.key,'Authorization':'Bearer '+ST.key,'Content-Type':'application/json'},opts.headers||{});
- const r=await fetch(ST.url+path,Object.assign({},opts,{headers:h}));
- const txt=await r.text();let j=null;try{j=txt?JSON.parse(txt):null}catch(e){j=txt}
- if(!r.ok){const raw=(j&&(j.message||j.msg||j.error_description||j.error||j.hint||j.details))||('HTTP '+r.status);const e=new Error(mapErr(raw));e.status=r.status;e.body=j;throw e}
+function srvBase(sv){const u=((sv&&sv.url)||'').replace(/\/+$/,'');return (sv&&sv.kind=='supabase')?u+'/rest/v1':u;}
+async function srvRpc(sv,fn,args){
+ if(!sv||!sv.url){const e=new Error('سيرفر الشركة غير متصل حاليًا');e.net=true;throw e;}
+ const h={'Content-Type':'application/json'};if(sv.key){h.apikey=sv.key;h.Authorization='Bearer '+sv.key;}
+ let r;try{r=await fetch(srvBase(sv)+'/rpc/'+fn,{method:'POST',headers:h,body:JSON.stringify(args||{})});}
+ catch(x){const e=new Error('تعذّر الاتصال بالسيرفر'+(sv.code&&sv.code!='S1'?(' ('+(sv.name||sv.code)+')'):'')+' — تحقق من الإنترنت أو أن جهاز السيرفر يعمل');e.net=true;throw e;}
+ const txt=await r.text();let j=null;try{j=txt?JSON.parse(txt):null}catch(x){j=txt}
+ if(!r.ok){const raw=(j&&(j.message||j.msg||j.error_description||j.error||j.hint||j.details))||('HTTP '+r.status);const e=new Error(mapErr(raw));e.status=r.status;e.raw=''+raw;e.body=j;throw e}
  return j;
 }
-async function rpc(fn,args){return sb(`/rest/v1/rpc/${fn}`,{method:'POST',body:JSON.stringify(args||{})});}
+async function mrpc(fn,args){return srvRpc(MAIN,fn,args);}
+let _reResT=0;
+async function reResolve(){if(!ST.companyParam||Date.now()-_reResT<5000)return false;_reResT=Date.now();
+ try{const res=await mrpc('erp_resolve',{_key:ST.companyParam});if(!res||res.moving||!res.server)return false;const old=ST.srv||{};ST.cbrand=res;
+  if(res.server.code!==old.code){sessionClear();toast('🔁 تم نقل بيانات الشركة إلى سيرفر آخر — سجّل الدخول من جديد');setTimeout(boot,800);return false;}
+  if(res.server.url!==old.url){ST.srv=res.server;return true;}}catch(e){}return false;}
+async function rpc(fn,args){try{return await srvRpc(ST.srv,fn,args);}catch(e){
+  if(ST.companyParam&&(e.net||/MOVED/.test(e.raw||''))){if(await reResolve())return await srvRpc(ST.srv,fn,args);}
+  throw e;}}
 
 // ---- data layer over erp_docs (company-scoped, via RPC) ----
 const _prodCache={t:0,data:null};function prodCacheClear(){_prodCache.data=null;}
@@ -194,15 +209,27 @@ const DOC_ACTIONS=[['create','إنشاء/تحضير'],['submit','تقديم لل
 // ============================ BOOT ============================
 cfgLoad();setTimeout(boot,0);
 async function boot(){
- if(!ST.url||!ST.key)return screenConfig();
- try{ST.brand=(await rpc('erp_platform_get'))||{}}catch(e){ST.brand={}}
+ verCheck(true);
+ try{ST.brand=(await mrpc('erp_platform_get'))||{}}catch(e){ST.brand=ST.brand||{}}
+ if(ST.companyParam){
+   let res=null;
+   try{res=await mrpc('erp_resolve',{_key:ST.companyParam});}catch(e){return screenNet(e.message);}
+   if(!res)return screenBadLink();
+   ST.cbrand=res;
+   if(res.moving)return screenMoving();
+   ST.srv=res.server||null;
+ }else{ST.srv=MAIN;ST.cbrand=null;}
  if(!ST.token){
-   try{ST.superExists=await rpc('erp_super_exists')}catch(e){ST.superExists=true}
-   if(ST.companyParam){try{ST.cbrand=await rpc('erp_company_brand',{_key:ST.companyParam})}catch(e){ST.cbrand=null}}
+   if(!ST.companyParam){try{ST.superExists=await mrpc('erp_super_exists')}catch(e){ST.superExists=true}}
    return screenLogin();
  }
- try{const me=await rpc('erp_me',{_token:ST.token});ST.user=me.user;ST.company=me.company;ST.role=me.user.role;ST.isSuper=!!me.user.is_super;sessionSave();}
- catch(e){sessionClear();return screenLogin();}
+ let me=null;
+ try{me=await rpc('erp_me',{_token:ST.token});}
+ catch(e){if(e.net)return screenNet(e.message);sessionClear();return screenLogin();}
+ // الجلسة يجب أن تخص نفس الرابط المفتوح: رابط شركة ← مستخدم من نفس الشركة فقط، والرابط الرئيسي ← المشرف العام فقط
+ const okScope=ST.companyParam?(!me.user.is_super&&me.company&&ST.cbrand&&me.company.id===ST.cbrand.id):!!me.user.is_super;
+ if(!okScope){sessionClear();return screenLogin();}
+ ST.user=me.user;ST.company=me.company;ST.role=me.user.role;ST.isSuper=!!me.user.is_super;sessionSave();
  if(ST.isSuper)return screenSuper();
  try{ST.cur=await kvGet('currency','');ST.tax=+(await kvGet('tax',0))||0;}catch(e){}
  try{ST.staff=await staffGet(ST.user.username);}catch(e){ST.staff=null;}
@@ -212,6 +239,25 @@ async function boot(){
  startPresence();
  screenApp();
 }
+
+function _miniScreen(icon,title,body,btns){const logo=(ST.cbrand&&ST.cbrand.logo)||(ST.brand&&ST.brand.logo);
+ $('#root').innerHTML=`${loginBgLayer()}<div class="center" style="position:relative;z-index:1"><div style="text-align:center">${brandLogo(logo,60)}</div>
+  <div class="card" style="text-align:center"><div style="font-size:40px">${icon}</div><b style="font-size:17px">${title}</b><p class="muted" style="margin:8px 0">${body}</p>${btns||''}</div>
+  <div style="text-align:center;font-size:10px;opacity:.6">إصدار ${BUILD}</div></div>`;}
+function screenBadLink(){_miniScreen('🔗','الرابط غير صحيح أو تم تغييره','هذا الرابط لم يعد يعمل. تواصل مع إدارة الشركة للحصول على الرابط الجديد.');}
+function screenMoving(){_miniScreen('🚚','جارٍ نقل بيانات الشركة إلى سيرفر جديد','سيتم فتح البرنامج تلقائيًا فور انتهاء النقل…',`<div class="muted">⏳ إعادة المحاولة كل 15 ثانية</div>`);clearTimeout(window._movT);window._movT=setTimeout(boot,15000);}
+function screenNet(msg){_miniScreen('📡','تعذّر الاتصال',esc(msg||'تحقق من الإنترنت'),`<button class="btn" onclick="boot()">🔄 إعادة المحاولة</button>`);clearTimeout(window._netT);window._netT=setTimeout(()=>{if(!ST.user)boot();},20000);}
+// ===== التحديث التلقائي: كل الروابط (كل الشركات) تأخذ آخر إصدار =====
+async function verCheck(atBoot){try{
+ const r=await fetch(location.pathname+'?_v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const t=await r.text();const m=t.match(/const BUILD='([^']+)'/);if(!m||!(m[1]>BUILD))return;
+ const k='erp_upd_'+m[1];
+ if(atBoot&&!sessionStorage.getItem(k)){sessionStorage.setItem(k,'1');try{await fetch(location.href,{cache:'reload'})}catch(e){}location.reload();return;}
+ if(!$('#updbar')){const d=document.createElement('div');d.id='updbar';d.style.cssText='position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:9999;background:#0f766e;color:#fff;padding:10px 16px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-weight:700;display:flex;gap:10px;align-items:center';
+  d.innerHTML=`🆕 يتوفر تحديث جديد للبرنامج (${esc(m[1])}) <button class="btn s" style="background:#fff;color:#0f766e" onclick="verApply()">تحديث الآن</button>`;document.body.appendChild(d);}
+}catch(e){}}
+async function verApply(){try{await fetch(location.href,{cache:'reload'})}catch(e){}location.reload();}
+setInterval(()=>verCheck(false),10*60*1000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible')verCheck(false);});
 
 // ============================ CONFIG (SERVER) ============================
 function screenConfig(){
@@ -267,30 +313,30 @@ function screenLogin(){
      <div class="bar" style="margin-top:14px"><button class="btn g" style="flex:1" onclick="doSuperBootstrap()">إنشاء حساب المشرف</button></div>
    `}
    <div id="l_msg" class="muted" style="margin-top:8px"></div>
-   <div class="bar" style="margin-top:10px;justify-content:center"><button class="btn o s" onclick="screenConfig()">⚙️ إعداد الخادم</button></div>
   </div></div>`;
 }
 async function doLogin(){const u=$('#l_user').value.trim(),p=$('#l_pass').value;const msg=$('#l_msg');
  if(!u||!p)return toast('أدخل اسم المستخدم وكلمة المرور');msg.textContent='⏳ ...';
- try{const r=await rpc('erp_login',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=r.company;ST.role=r.user.role;ST.isSuper=false;sessionSave();boot();}
+ if(!ST.cbrand||!ST.cbrand.id)return boot();
+ try{const r=await rpc('erp_login2',{_username:u,_password:p,_company:ST.cbrand.id});ST.token=r.token;ST.user=r.user;ST.company=r.company;ST.role=r.user.role;ST.isSuper=false;sessionSave();boot();}
  catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
 }
 async function doSuperLogin(){const u=$('#l_user').value.trim(),p=$('#l_pass').value;const msg=$('#l_msg');
  if(!u||!p)return toast('أدخل البيانات');msg.textContent='⏳ ...';
- try{const r=await rpc('erp_super_login',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=null;ST.role='owner';ST.isSuper=true;sessionSave();boot();}
+ try{ST.srv=MAIN;const r=await mrpc('erp_super_login',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=null;ST.role='owner';ST.isSuper=true;sessionSave();boot();}
  catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
 }
 async function doSuperBootstrap(){const u=$('#sa_user').value.trim(),p=$('#sa_pass').value;const msg=$('#l_msg');
  if(!u||!p)return toast('أكمل البيانات');msg.textContent='⏳ ...';
- try{const r=await rpc('erp_super_bootstrap',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=null;ST.role='owner';ST.isSuper=true;sessionSave();toast('✅ تم إنشاء المشرف');boot();}
+ try{ST.srv=MAIN;const r=await mrpc('erp_super_bootstrap',{_username:u,_password:p});ST.token=r.token;ST.user=r.user;ST.company=null;ST.role='owner';ST.isSuper=true;sessionSave();toast('✅ تم إنشاء المشرف');boot();}
  catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
 }
 
 // ============================ SUPER ADMIN CONSOLE ============================
-let SUPER=[];
+let SUPER=[],SERVERS=[];
 function screenSuper(){
- $('#modal').classList.remove('on');
- $('#root').innerHTML=`<div style="max-width:860px;margin:4vh auto;padding:0 16px">
+ $('#modal').classList.remove('on');ST.srv=MAIN;
+ $('#root').innerHTML=`<div style="max-width:1100px;margin:3vh auto;padding:0 16px">
   <div class="bar" style="justify-content:space-between">
    <div class="bar">${brandLogo(ST.brand.logo,40)}<b style="font-size:18px">لوحة المشرف العام</b><span class="pill">إصدار ${BUILD}</span></div>
    <button class="btn o s" onclick="logout()">خروج</button>
@@ -298,15 +344,18 @@ function screenSuper(){
   <div class="card"><b>➕ إنشاء شركة جديدة</b>
    <div class="grid2" style="margin-top:8px">
     <div><label>اسم الشركة</label><input id="nc_name"></div>
-    <div><label>اسم مختصر للرابط (اختياري، إنجليزي بدون مسافات)</label><input id="nc_link" placeholder="مثال: roghwa — فارغ = رمز تلقائي"></div>
+    <div><label>اسم مختصر للرابط (اختياري، إنجليزي)</label><input id="nc_link" placeholder="مثال: roghwa → الرابط roghwa-1004"></div>
     <div><label>اسم مستخدم المدير الرئيسي</label><input id="nc_user" placeholder="admin"></div>
     <div><label>كلمة المرور</label><div class="bar"><input id="nc_pass" type="password" style="flex:1"><button class="btn o" type="button" onclick="pwToggle('nc_pass',this)">👁️</button></div></div>
+    <div><label>الحد الأقصى لعدد المستخدمين (فارغ = بلا حد)</label><input id="nc_max" type="number" min="1" placeholder="مثال: 10"></div>
     <div><label>لوجو الشركة (اختياري، حد 400KB)</label><input id="nc_logo" type="file" accept="image/*"></div>
    </div>
+   <p class="muted" style="margin:6px 0 0">🔢 كود الشركة يُعطى تلقائيًا بالتسلسل ويُضاف للرابط.</p>
    <button class="btn g" style="margin-top:10px" onclick="scCreate()">إنشاء الشركة</button>
    <div id="nc_msg" class="muted" style="margin-top:6px"></div>
   </div>
   <div class="card" id="sc_list"><div class="muted">⏳ تحميل الشركات…</div></div>
+  <div class="card" id="sv_list"><div class="muted">⏳ تحميل السيرفرات…</div></div>
   <div class="card"><b>🎨 شعار واسم البرنامج</b>
    <p class="muted">يظهر في شاشات الدخول والبرنامج (PNG/JPG، حد 400KB).</p>
    <label>اسم البرنامج</label>
@@ -318,35 +367,175 @@ function screenSuper(){
    <div class="bar"><input type="file" id="pl_bg" accept="image/*"><button class="btn" onclick="plBgSave()">💾 حفظ الخلفية</button>${ST.brand.loginBg?'<button class="btn r" onclick="plBgClear()">حذف</button>':''}</div>
    ${ST.brand.loginBg?`<div style="margin-top:8px"><img src="${ST.brand.loginBg}" style="max-height:90px;max-width:220px;object-fit:cover;border-radius:8px"></div>`:'<span class="muted" style="font-size:12px">لا توجد خلفية — ستظهر الخلفية في شاشة الدخول لكل المستخدمين.</span>'}
   </div>
-  <div class="card"><b>الخادم</b><p class="muted">${esc(ST.url)}</p><button class="btn o" onclick="screenConfig()">🔁 تغيير الخادم</button></div>
  </div>`;
- scLoadList();
+ scLoadAll();
+ clearInterval(window._svPoll);window._svPoll=setInterval(()=>{if(ST.isSuper&&$('#sv_list'))scLoadServers(true);else clearInterval(window._svPoll);},30000);
 }
-async function scLoadList(){const list=await rpc('erp_companies_list',{_token:ST.token});SUPER=list||[];const base=location.origin+location.pathname;
- $('#sc_list').innerHTML=`<b>الشركات (${SUPER.length})</b><div style="overflow:auto"><table><tr><th>الشركة</th><th>الرابط</th><th>المستخدمون</th><th></th></tr>
- ${SUPER.map(c=>{const link=base+'?c='+encodeURIComponent(c.link||c.id);return `<tr><td><b>${esc(c.name)}</b></td><td><input value="${esc(link)}" readonly style="width:230px;font-size:11px" onclick="this.select()"></td><td>${c.users||0}</td>
-  <td><button class="btn o s" onclick="scCopy('${esc(link)}')">📋</button> <button class="btn o s" onclick='scEdit("${c.id}")'>✏️</button></td></tr>`}).join('')||'<tr><td colspan="4" class="muted">لا توجد شركات بعد</td></tr>'}
+function coLink(c){return location.origin+location.pathname+'?c='+encodeURIComponent(c.link||c.id);}
+function svByCode(code){return SERVERS.find(x=>x.code==(code||'S1'))||null;}
+function svConn(sv){return {code:sv.code,kind:sv.kind,url:sv.url,key:sv.key,name:sv.name};}
+function svDot(sv){return sv&&sv.online?'<span title="متصل" style="color:#16a34a">●</span>':'<span title="غير متصل" style="color:#dc2626">●</span>';}
+function agoAr(t){if(!t)return '—';const s=Math.round((Date.now()-new Date(t).getTime())/1000);if(s<90)return 'الآن';const m=Math.round(s/60);if(m<60)return 'منذ '+m+' دقيقة';const h=Math.round(m/60);if(h<48)return 'منذ '+h+' ساعة';return 'منذ '+Math.round(h/24)+' يوم';}
+async function scLoadAll(){await scLoadServers();await scLoadList();}
+async function scLoadList(){
+ try{SUPER=(await rpc('erp_companies_list',{_token:ST.token}))||[];}catch(e){$('#sc_list').innerHTML=`<span class="low">${esc(e.message)}</span>`;return;}
+ $('#sc_list').innerHTML=`<b>🏢 الشركات (${SUPER.length})</b><div style="overflow:auto;margin-top:6px"><table><tr><th>الكود</th><th>الشركة والمدير</th><th>الرابط</th><th>المستخدمون</th><th>السيرفر</th><th></th></tr>
+ ${SUPER.map(c=>{const link=coLink(c);const sv=svByCode(c.server_code);const moving=c.server_code=='MOVING';
+  return `<tr><td><b>${esc(c.code||'')}</b></td>
+  <td><b>${esc(c.name)}</b><div style="font-size:12px;margin-top:3px">👤 ${esc(c.admin_user||'—')} &nbsp; 🔑 ${c.admin_pw?`<span class="pwm" data-pw="${esc(c.admin_pw)}">••••••</span> <button class="btn o s" style="padding:1px 6px" onclick="pwReveal(this)">👁️</button>`:'<span class="muted">غير محفوظة — عيّنها من ✏️</span>'}</div></td>
+  <td><div class="bar" style="flex-wrap:nowrap"><input value="${esc(link)}" readonly style="width:230px;font-size:11px" onclick="this.select()"><button class="btn o s" title="نسخ" onclick="scCopy('${esc(link)}')">📋</button></div></td>
+  <td>${c.users||0}${c.max_users?(' / '+c.max_users):' <span class="muted">/ ∞</span>'}</td>
+  <td>${moving?'🚚 جارٍ النقل…':`${svDot(sv)} ${esc(sv?sv.name:(c.server_code||'S1'))} <span class="muted">(${esc(c.server_code||'S1')})</span>`}</td>
+  <td style="white-space:nowrap"><button class="btn o s" title="تعديل (الاسم، الشعار، حد المستخدمين، كلمة مرور المدير)" onclick='scEdit("${c.id}")'>✏️</button> <button class="btn o s" title="تغيير الرابط" onclick='scLink("${c.id}")'>🔗</button> <button class="btn s" title="اختيار السيرفر ونقل البيانات" onclick='scMoveDlg("${c.id}")'>🖥️</button></td></tr>`}).join('')||'<tr><td colspan="6" class="muted">لا توجد شركات بعد</td></tr>'}
  </table></div>`;
 }
-async function scCreate(){const name=$('#nc_name').value.trim(),u=$('#nc_user').value.trim(),p=$('#nc_pass').value,link=$('#nc_link').value.trim();const msg=$('#nc_msg');
+async function scLoadServers(quiet){
+ try{SERVERS=(await rpc('erp_servers_list',{_token:ST.token}))||[];}catch(e){if(!quiet)$('#sv_list').innerHTML=`<b>🖥️ السيرفرات</b><p class="low">${esc(e.message)} — شغّل ملف تحديث قاعدة البيانات أولًا.</p>`;return;}
+ const sp=x=>{const p=x.specs||{};if(!p||!Object.keys(p).length)return '<span class="muted">—</span>';
+  return `<div style="font-size:11px;line-height:1.6">${p.host?('💻 '+esc(p.host)+'<br>'):''}${p.os?esc(p.os)+'<br>':''}${p.cpu?('⚙️ '+esc(p.cpu)+(p.cores?(' ('+p.cores+' نواة)'):'')+'<br>'):''}${p.ram_gb?('🧠 ذاكرة '+p.ram_gb+' GB'+(p.ram_free_gb!=null?(' (متاح '+p.ram_free_gb+')'):'')+'<br>'):''}${p.disk_total_gb?('💽 القرص '+p.disk_total_gb+' GB — متاح '+p.disk_free_gb+' GB<br>'):''}${p.db_mb!=null?('🗄️ حجم البيانات '+p.db_mb+' MB'):''}</div>`;};
+ $('#sv_list').innerHTML=`<div class="bar" style="justify-content:space-between"><b>🖥️ السيرفرات (${SERVERS.length})</b>
+  <div class="bar"><button class="btn g" onclick="svSetupThis()">🖥️ تجهيز هذا الجهاز كسيرفر</button><button class="btn o" onclick="svEdit()">➕ إضافة سيرفر يدويًا</button><button class="btn o s" title="تحديث" onclick="scLoadAll()">🔄</button></div></div>
+  <div style="overflow:auto;margin-top:6px"><table><tr><th>الكود</th><th>الاسم</th><th>النوع</th><th>الحالة</th><th>المواصفات</th><th>الشركات</th><th></th></tr>
+  ${SERVERS.map(x=>`<tr><td><b>${esc(x.code)}</b></td><td><b>${esc(x.name)}</b>${x.note?`<div class="muted" style="font-size:11px">${esc(x.note)}</div>`:''}${x.url&&x.code!='S1'?`<div class="muted" style="font-size:10px;direction:ltr;text-align:left">${esc(x.url)}</div>`:''}</td>
+   <td>${x.kind=='supabase'?'☁️ سحابي':'🏠 جهاز خاص'}</td>
+   <td>${svDot(x)} ${x.online?'متصل':'غير متصل'}<div class="muted" style="font-size:11px">${x.code=='S1'?'دائم':('آخر ظهور: '+agoAr(x.last_seen))}</div></td>
+   <td>${x.code=='S1'?'<span class="muted" style="font-size:11px">خطة Supabase — الحد المجاني 500MB</span>':sp(x)}</td><td>${x.companies||0}</td>
+   <td style="white-space:nowrap">${x.code=='S1'?'':`<button class="btn o s" title="تعديل" onclick="svEdit('${x.code}')">✏️</button> ${x.kind=='local'?`<button class="btn o s" title="تنزيل برنامج التجهيز لهذا السيرفر" onclick="svDownload('${x.code}')">⬇️</button> `:''}<button class="btn r s" title="حذف" onclick="svDel('${x.code}')">🗑️</button>`}</td></tr>`).join('')}
+  </table></div>
+  <p class="muted" style="font-size:12px;margin:6px 0 0">يمكن عمل سيرفر خاص لكل شركة. السيرفر الخاص يجب أن يبقى الجهاز فيه شغّالًا ومتصلًا بالإنترنت، ويأخذ نسخة احتياطية يومية تلقائيًا.</p>`;
+}
+async function scCreate(){const name=$('#nc_name').value.trim(),u=$('#nc_user').value.trim(),p=$('#nc_pass').value,link=$('#nc_link').value.trim();const msg=$('#nc_msg');const mx=+$('#nc_max').value||0;
  if(!name||!u||!p)return toast('أكمل البيانات');
  let logo='';const lf=$('#nc_logo')&&$('#nc_logo').files[0];if(lf){if(lf.size>400000)return toast('اللوجو كبير (الحد 400KB)');try{logo=await fileToData(lf)}catch(e){logo=''}}
  msg.textContent='⏳ ...';
- try{const r=await rpc('erp_company_create',{_token:ST.token,_company:name,_admin_username:u,_admin_password:p,_link:link,_logo:logo});
-  const base=location.origin+location.pathname;const clink=base+'?c='+encodeURIComponent(r.link||r.id);
-  msg.innerHTML=`<span class="ok">✅ تم إنشاء الشركة. رابطها:</span><input value="${esc(clink)}" readonly style="width:100%;margin-top:4px" onclick="this.select()">`;
-  $('#nc_name').value='';$('#nc_user').value='';$('#nc_pass').value='';$('#nc_link').value='';if($('#nc_logo'))$('#nc_logo').value='';scLoadList();}
+ try{const r=await rpc('erp_company_create2',{_token:ST.token,_company:name,_admin_username:u,_admin_password:p,_slug:link,_logo:logo,_max_users:mx});
+  const clink=coLink(r);
+  msg.innerHTML=`<span class="ok">✅ تم إنشاء الشركة — الكود ${esc(r.code)}. رابطها:</span><input value="${esc(clink)}" readonly style="width:100%;margin-top:4px" onclick="this.select()">`;
+  ['nc_name','nc_user','nc_pass','nc_link','nc_max'].forEach(x=>{if($('#'+x))$('#'+x).value='';});if($('#nc_logo'))$('#nc_logo').value='';scLoadList();}
  catch(e){msg.innerHTML=`<span class="low">${esc(e.message)}</span>`}
 }
-function scEdit(id){const c=SUPER.find(x=>x.id==id)||{};const base=location.origin+location.pathname;
- openM(`<h3>تعديل شركة</h3><label>الاسم</label><input id="ce_name" value="${esc(c.name||'')}">
-  <label style="margin-top:8px">اسم مختصر للرابط (اختياري)</label><input id="ce_link" value="${esc(c.link||'')}" placeholder="إنجليزي بدون مسافات — فارغ = رمز تلقائي">
+function scEdit(id){const c=SUPER.find(x=>x.id==id)||{};
+ openM(`<h3>✏️ تعديل شركة — ${esc(c.code||'')}</h3><label>الاسم</label><input id="ce_name" value="${esc(c.name||'')}">
+  <label style="margin-top:8px">الحد الأقصى لعدد المستخدمين (فارغ = بلا حد) — الحالي ${c.users||0}</label><input id="ce_max" type="number" min="1" value="${esc(c.max_users||'')}">
+  <label style="margin-top:8px">كلمة مرور جديدة للمدير الرئيسي (${esc(c.admin_user||'')}) — فارغة = بدون تغيير</label><div class="bar"><input id="ce_pw" type="password" style="flex:1" autocomplete="new-password"><button class="btn o" type="button" onclick="pwToggle('ce_pw',this)">👁️</button></div>
   <label style="margin-top:8px">لوجو الشركة ${c.logo?'(يوجد لوجو — اختر صورة لاستبداله)':'(اختياري، حد 400KB)'}</label>
   <div class="bar">${c.logo?brandLogo(c.logo,40):''}<input id="ce_logo" type="file" accept="image/*" style="flex:1"></div>
   <div class="bar" style="margin-top:12px"><button class="btn g" onclick="scEditSave('${id}')">💾 حفظ</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);
 }
-async function scEditSave(id){let logo='';const lf=$('#ce_logo')&&$('#ce_logo').files[0];if(lf){if(lf.size>400000)return toast('اللوجو كبير (الحد 400KB)');try{logo=await fileToData(lf)}catch(e){logo=''}}
- await rpc('erp_company_update',{_token:ST.token,_id:id,_name:$('#ce_name').value.trim(),_link:$('#ce_link').value.trim(),_logo:logo});closeM();toast('✅ تم');scLoadList();}
+async function scEditSave(id){const c=SUPER.find(x=>x.id==id)||{};let logo='';const lf=$('#ce_logo')&&$('#ce_logo').files[0];if(lf){if(lf.size>400000)return toast('اللوجو كبير (الحد 400KB)');try{logo=await fileToData(lf)}catch(e){logo=''}}
+ const name=$('#ce_name').value.trim(),mx=+$('#ce_max').value||0,pw=$('#ce_pw').value;
+ try{await rpc('erp_company_update2',{_token:ST.token,_id:id,_name:name,_logo:logo,_max_users:mx,_admin_password:pw});
+  const sv=svByCode(c.server_code);
+  if(sv&&sv.code!='S1'){const cn=svConn(sv);
+   await srvRpc(cn,'erp_srv_import',{_secret:sv.secret,_company:id,_part:'meta',_rows:{name,logo,max_users:mx?String(mx):''}});
+   if(pw)await srvRpc(cn,'erp_srv_import',{_secret:sv.secret,_company:id,_part:'adminpw',_rows:{pw}});}
+  closeM();toast('✅ تم');scLoadList();}catch(e){toast(e.message);}
+}
+function scLink(id){const c=SUPER.find(x=>x.id==id)||{};const cur=c.link||'';let slug=cur;const re=new RegExp('-?'+(c.code||'xx')+'(-[0-9a-f]{4})?$');slug=cur.replace(re,'');if(slug==String(c.code))slug='';
+ openM(`<h3>🔗 تغيير رابط الشركة — ${esc(c.name||'')}</h3>
+  <p class="muted">الرابط الحالي:</p><input value="${esc(coLink(c))}" readonly style="width:100%;font-size:12px">
+  <label style="margin-top:10px">الاسم المختصر الجديد (إنجليزي، اختياري)</label><input id="cl_slug" value="${esc(slug)}" placeholder="مثال: roghwa">
+  <label style="margin-top:8px;font-size:13px"><input type="checkbox" id="cl_rot" checked style="width:auto"> إضافة رمز عشوائي (يُبطل الرابط القديم حتى لو بنفس الاسم)</label>
+  <p class="muted" style="margin-top:8px">⚠️ بعد الحفظ يتوقف الرابط القديم فورًا ويخرج كل المستخدمين. البيانات والسيرفر تبقى كما هي. أرسل الرابط الجديد للمستخدمين.</p>
+  <div id="cl_out"></div>
+  <div class="bar" style="margin-top:12px"><button class="btn g" onclick="scLinkSave('${id}')">💾 تغيير الرابط</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
+}
+async function scLinkSave(id){const c=SUPER.find(x=>x.id==id)||{};if(!confirm('تغيير الرابط؟ الرابط القديم سيتوقف فورًا.'))return;
+ try{const r=await rpc('erp_company_link_set',{_token:ST.token,_id:id,_slug:$('#cl_slug').value.trim(),_rotate:$('#cl_rot').checked});
+  const sv=svByCode(c.server_code);if(sv&&sv.code!='S1'){try{await srvRpc(svConn(sv),'erp_srv_import',{_secret:sv.secret,_company:id,_part:'meta',_rows:{link:r.link}});}catch(e){}}
+  const nl=coLink({link:r.link});$('#cl_out').innerHTML=`<p class="ok" style="margin-top:8px">✅ الرابط الجديد:</p><div class="bar"><input value="${esc(nl)}" readonly style="flex:1;font-size:12px" onclick="this.select()"><button class="btn o s" onclick="scCopy('${esc(nl)}')">📋</button></div>`;scLoadList();}
+ catch(e){toast(e.message);}
+}
+function svEdit(code){const x=code?svByCode(code)||{}:{kind:'local'};
+ openM(`<h3>${code?'✏️ تعديل سيرفر '+esc(code):'➕ إضافة سيرفر'}</h3>
+  <label>اسم السيرفر</label><input id="sv_name" value="${esc(x.name||'')}" placeholder="مثال: لابتوب المكتب / سيرفر شركة رغوة">
+  <label style="margin-top:8px">النوع</label><select id="sv_kind"><option value="local" ${x.kind=='local'?'selected':''}>🏠 جهاز خاص (ويندوز) — يُجهَّز ببرنامج التجهيز</option><option value="supabase" ${x.kind=='supabase'?'selected':''}>☁️ مشروع Supabase آخر</option></select>
+  <label style="margin-top:8px">الرابط (للجهاز الخاص يُملأ تلقائيًا بعد التجهيز)</label><input id="sv_url" value="${esc(x.url||'')}" placeholder="https://xxxx.supabase.co" style="direction:ltr">
+  <label style="margin-top:8px">المفتاح العام (لـ Supabase فقط)</label><input id="sv_key" value="${esc(x.key||'')}" style="direction:ltr">
+  <label style="margin-top:8px">ملاحظات</label><input id="sv_note" value="${esc(x.note||'')}" placeholder="مثال: خاص بشركة رغوة / فرع الرياض">
+  ${code?'':'<p class="muted" style="margin-top:8px">لمشروع Supabase آخر: شغّل فيه ملفات erp.sql ثم erp_perf.sql ثم server.sql، ثم أضف سرّ السيرفر الظاهر بعد الحفظ.</p>'}
+  <div id="sv_out"></div>
+  <div class="bar" style="margin-top:12px"><button class="btn g" onclick="svSave('${code||''}')">💾 حفظ</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
+}
+async function svSave(code){const name=$('#sv_name').value.trim();if(!name)return toast('اكتب اسم السيرفر');
+ try{const r=await rpc('erp_server_save',{_token:ST.token,_code:code||null,_name:name,_kind:$('#sv_kind').value,_url:$('#sv_url').value.trim(),_key:$('#sv_key').value.trim(),_note:$('#sv_note').value.trim()});
+  await scLoadServers();
+  if(!code&&$('#sv_kind').value=='supabase'){$('#sv_out').innerHTML=`<p class="ok">✅ أُضيف ${esc(r.code)}. شغّل في مشروع Supabase الجديد (SQL Editor):</p><textarea readonly style="width:100%;height:60px;direction:ltr;font-size:11px">insert into erp_srv_cfg(k,v) values('code','${esc(r.code)}'),('secret','${esc(r.secret)}') on conflict(k) do update set v=excluded.v;</textarea>`;return;}
+  if(!code&&$('#sv_kind').value=='local'){closeM();svSetupDlg(r.code);return;}
+  closeM();toast('✅ تم');}catch(e){toast(e.message);}
+}
+async function svDel(code){const x=svByCode(code)||{};if(x.companies)return toast('لا يمكن حذف سيرفر عليه شركات — انقلها أولًا');if(!confirm('حذف السيرفر '+code+' من القائمة؟'))return;
+ try{await rpc('erp_server_delete',{_token:ST.token,_code:code});toast('🗑️ تم');scLoadServers();}catch(e){toast(e.message);}}
+async function svSetupThis(){const nm=prompt('اسم هذا السيرفر:', 'سيرفر '+(navigator.userAgentData&&navigator.userAgentData.platform||'ويندوز')+' — '+new Date().toLocaleDateString('ar'));if(!nm)return;
+ try{const r=await rpc('erp_server_save',{_token:ST.token,_code:null,_name:nm.trim(),_kind:'local',_url:'',_key:'',_note:'جهاز المشرف'});await scLoadServers();await svDownload(r.code);svSetupDlg(r.code);}catch(e){toast(e.message);}
+}
+async function svBuildScript(code){const x=svByCode(code);if(!x)throw new Error('السيرفر غير موجود');
+ const base=location.origin+location.pathname.replace(/[^/]*$/,'');
+ const r=await fetch(base+'server-setup.ps1?_v='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('ملف server-setup.ps1 غير موجود في المستودع — ارفعه مع index.html و server.sql');
+ let t=await r.text();
+ const rep={'{{CODE}}':x.code,'{{SECRET}}':x.secret,'{{MAIN_URL}}':MAIN.url,'{{MAIN_KEY}}':MAIN.key,'{{SQL_URL}}':base+'server.sql','{{NAME}}':(x.name||'').replace(/[^\x20-\x7e]/g,'')};
+ for(const k in rep)t=t.split(k).join(rep[k]);
+ const head='<# : Sho3eb ERP server setup\r\n@echo off\r\nsetlocal\r\nset "SHO3EB_SCRIPT=%~f0"\r\npowershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:SHO3EB_SCRIPT,[Text.Encoding]::UTF8); Invoke-Expression $t"\r\necho.\r\npause\r\ngoto :eof\r\n#>\r\n';
+ return head+t.replace(/\r?\n/g,'\r\n');}
+async function svDownload(code){try{const txt=await svBuildScript(code);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/octet-stream'}));a.download='Sho3eb-Server-Setup-'+code+'.cmd';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);toast('⬇️ تم تنزيل برنامج التجهيز');}catch(e){toast(e.message);}}
+function svSetupDlg(code){
+ openM(`<h3>🖥️ تجهيز السيرفر ${esc(code)}</h3>
+  <ol style="line-height:2;padding-right:18px;margin:6px 0">
+   <li>افتح ملف <b>Sho3eb-Server-Setup-${esc(code)}.cmd</b> الذي تم تنزيله (من مجلد التنزيلات) على الجهاز الذي سيكون سيرفرًا.</li>
+   <li>وافق على طلب صلاحية المسؤول (Administrator). إن ظهر تحذير Windows SmartScreen اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».</li>
+   <li>انتظر حتى ينتهي (من 5 إلى 15 دقيقة حسب سرعة الإنترنت) — يثبّت قاعدة البيانات وخدمة الربط ويبدأ تلقائيًا مع تشغيل الجهاز.</li>
+   <li>عند الاتصال ستظهر حالته هنا <b>متصل</b> مع مواصفات الجهاز، وبعدها اختره لأي شركة من زر 🖥️.</li>
+  </ol>
+  <div id="svw_st" class="card" style="text-align:center;margin:8px 0">⏳ بانتظار اتصال السيرفر…</div>
+  <div class="bar"><button class="btn o" onclick="svDownload('${code}')">⬇️ تنزيل البرنامج مرة أخرى</button><button class="btn o" onclick="closeM();clearInterval(window._svW)">إغلاق</button></div>`);
+ clearInterval(window._svW);window._svW=setInterval(async()=>{if(!$('#svw_st')){clearInterval(window._svW);return;}await scLoadServers(true);const x=svByCode(code);
+  if(x&&x.online){$('#svw_st').innerHTML=`<b class="ok">✅ السيرفر متصل الآن</b><div class="muted" style="margin-top:4px">${esc((x.specs&&x.specs.host)||'')} — ${esc((x.specs&&x.specs.cpu)||'')} — متاح ${esc((x.specs&&x.specs.disk_free_gb)||'')} GB</div>`;clearInterval(window._svW);}},10000);
+}
+function scMoveDlg(id){const c=SUPER.find(x=>x.id==id)||{};const cur=c.server_code||'S1';
+ if(cur=='MOVING')return toast('النقل جارٍ بالفعل');
+ openM(`<h3>🖥️ سيرفر الشركة — ${esc(c.name||'')}</h3>
+  <p class="muted">السيرفر الحالي: <b>${esc((svByCode(cur)||{}).name||cur)} (${esc(cur)})</b></p>
+  <label>انقل البيانات إلى</label><select id="mv_to">${SERVERS.filter(x=>x.code!=cur).map(x=>`<option value="${x.code}" ${x.online?'':'disabled'}>${x.online?'🟢':'🔴'} ${esc(x.code)} — ${esc(x.name)}${x.online?'':' (غير متصل)'}</option>`).join('')||'<option value="">لا توجد سيرفرات أخرى — أضف سيرفرًا أولًا</option>'}</select>
+  <label style="margin-top:10px;font-size:13px"><input type="checkbox" id="mv_purge" style="width:auto"> حذف بيانات الشركة من السيرفر القديم بعد نجاح النقل (لتوفير المساحة)</label>
+  <p class="muted" style="margin-top:8px">• تُنسخ كل البيانات محدَّثة لحظة النقل: الأصناف والصور والسندات والمستخدمين وكلمات مرورهم.<br>• أثناء النقل تتوقف الشركة مؤقتًا (تظهر للمستخدمين رسالة «جارٍ النقل») ثم تعمل تلقائيًا على السيرفر الجديد بنفس الرابط.<br>• لو فشل النقل تعود الشركة للسيرفر القديم كما كانت.</p>
+  <div class="bar" style="margin-top:12px"><button class="btn g" onclick="scMove('${id}')">🚚 بدء النقل</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);
+}
+async function scMove(id){const to=$('#mv_to')&&$('#mv_to').value;const purge=$('#mv_purge')&&$('#mv_purge').checked;if(!to)return toast('اختر السيرفر');
+ const c=SUPER.find(x=>x.id==id)||{};await scLoadServers(true);const src=svByCode(c.server_code||'S1'),tgt=svByCode(to);
+ if(!src||!tgt)return toast('السيرفر غير موجود');if(!tgt.online)return toast('السيرفر الهدف غير متصل');
+ if(!confirm('نقل بيانات «'+c.name+'» من '+src.name+' إلى '+tgt.name+'؟'))return;
+ const S=svConn(src),T=svConn(tgt);const sx=(fn,a)=>srvRpc(S,fn,Object.assign({_secret:src.secret,_company:id},a));const tx=(fn,a)=>srvRpc(T,fn,Object.assign({_secret:tgt.secret,_company:id},a));
+ const P=(d,t,n)=>impProgress('🚚 نقل بيانات '+(c.name||''),d,t,n);
+ P(0,1,'فحص الاتصال بالسيرفرين…');
+ try{await srvRpc(S,'erp_srv_info',{_secret:src.secret});await srvRpc(T,'erp_srv_info',{_secret:tgt.secret});}catch(e){closeM();return toast('❌ '+e.message+(/FORBIDDEN|صلاحية/.test(e.message)?' — سرّ السيرفر غير مطابق، أعد تشغيل برنامج التجهيز':''));}
+ let frozen=false;
+ try{
+  P(0,1,'إيقاف الشركة مؤقتًا…');
+  await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:'MOVING'});frozen=true;
+  if(src.code!='S1')await sx('erp_srv_import',{_part:'setcode',_rows:{code:'MOVING'}});
+  P(0,1,'نسخ بيانات الشركة والمستخدمين…');
+  const comp=await sx('erp_srv_export',{_part:'company'});if(!comp)throw new Error('الشركة غير موجودة على السيرفر الحالي');
+  Object.assign(comp,{link:c.link,name:c.name,max_users:c.max_users||null,server_code:'MOVING'});
+  await tx('erp_srv_import',{_part:'company',_rows:comp});
+  const users=await sx('erp_srv_export',{_part:'users'});await tx('erp_srv_import',{_part:'users',_rows:users||[]});
+  await tx('erp_srv_import',{_part:'wipe',_rows:{}});
+  const total=((await sx('erp_srv_export',{_part:'count'}))||{}).docs||0;let off=0;
+  while(off<total){const rows=await sx('erp_srv_export',{_part:'docs',_offset:off,_limit:150});if(!rows||!rows.length)break;
+   let tries=0;for(;;){try{await tx('erp_srv_import',{_part:'docs',_rows:rows});break;}catch(e){if(++tries>=3)throw e;await new Promise(r=>setTimeout(r,2000));}}
+   off+=rows.length;P(off,total,'سجل '+off+' من '+total);}
+  const chk=((await tx('erp_srv_export',{_part:'count'}))||{}).docs||0;if(chk<total)throw new Error('عدد السجلات المنسوخة ('+chk+') أقل من الأصل ('+total+')');
+  P(total,total,'تفعيل السيرفر الجديد…');
+  await tx('erp_srv_import',{_part:'setcode',_rows:{code:tgt.code}});
+  if(src.code!='S1')await sx('erp_srv_import',{_part:'setcode',_rows:{code:tgt.code}});
+  await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:tgt.code});frozen=false;
+  if(purge){P(total,total,'حذف النسخة القديمة…');try{await sx('erp_srv_import',{_part:'purge',_rows:{}});}catch(e){}}
+  P(total,total,'اكتمل ✅');setTimeout(()=>{closeM();toast('✅ تم نقل «'+c.name+'» إلى '+tgt.name+' ('+total+' سجل)');scLoadAll();},700);
+ }catch(e){
+  if(frozen){try{if(src.code!='S1')await sx('erp_srv_import',{_part:'setcode',_rows:{code:src.code}});}catch(x){}try{await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:src.code});}catch(x){}}
+  closeM();alertBox('❌ فشل النقل — الشركة رجعت لسيرفرها السابق كما كانت.\n'+e.message);scLoadAll();
+ }
+}
+function alertBox(t){openM(`<h3>تنبيه</h3><p style="white-space:pre-wrap">${esc(t)}</p><button class="btn" onclick="closeM()">حسنًا</button>`);}
 async function plLogoSave(){const f=$('#pl_logo').files[0];if(!f)return toast('اختر صورة');if(f.size>400000)return toast('الصورة كبيرة (الحد 400KB)');
  const d=await fileToData(f);const b=Object.assign({},ST.brand,{logo:d});await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('✅ تم حفظ الشعار');screenSuper();}
 async function plLogoClear(){const b=Object.assign({},ST.brand);delete b.logo;await rpc('erp_platform_set',{_token:ST.token,_v:b});ST.brand=b;toast('تم الحذف');screenSuper();}
@@ -764,7 +953,9 @@ async function prodImgFromZip(file){const msg=$('#pi_msg');if(!file)return;if(ty
 // ---------- Branches ----------
 PAGES.branches=async function(){
  const bs=await dbList('branch');ST.cache.branch=bs;window._branches=bs;
- if(!window._commUsers){try{window._commUsers=await rpc('erp_users_list',{_token:ST.token});}catch(e){window._commUsers=[];}}
+ try{const [us,st]=await Promise.all([rpc('erp_users_list',{_token:ST.token}),dbList('staff').catch(()=>[])]);const sm={};(st||[]).forEach(x=>sm[x._id]=x);
+  window._brUsers=(us||[]).map(u=>Object.assign({},u,{phone:(sm[u.username]&&sm[u.username].phone)||u.phone||'',name:u.name||u.username}));window._commUsers=us||window._commUsers;}
+ catch(e){window._brUsers=window._commUsers||[];toast('تعذّر تحميل المستخدمين: '+e.message);}
  if(window._brForm!==undefined&&window._brForm!==null)return brFormView(window._brForm);
  const act=`<button class="btn" title="فرع جديد" onclick="brNew()">➕</button> <button class="btn r" title="حذف المحدد" onclick="brDelSel()">🗑️</button> <button class="btn o" title="تصدير إلى Excel" onclick="brExport()">📤</button> <button class="btn o" title="استيراد من Excel" onclick="brImport()">📥</button> <button class="btn o" title="تنزيل نموذج Excel" onclick="brTemplate()">🧾</button>`;
  page('🏢 تكويد الفروع',act,`
@@ -777,7 +968,7 @@ function brNew(){window._brForm='';PAGES.branches();}
 function brEdit(id){window._brForm=id;PAGES.branches();}
 function brBack(){window._brForm=null;PAGES.branches();}
 function brFormView(id){const b=(window._branches||[]).find(x=>x._id==id)||{name:'',code:'',phone:'',manager:'',address:''};
- const users=window._commUsers||[];
+ const users=(window._brUsers||window._commUsers||[]).filter(u=>u.active!==false||(b.managerUser&&b.managerUser==u.username));
  const mgrField=users.length?`<select id="b_mgr" onchange="brMgrFill()"><option value="">— اختر —</option>${users.map(u=>`<option value="${esc(u.username)}" data-phone="${esc(u.phone||'')}" data-name="${esc(u.name||u.username)}" ${((b.managerUser&&b.managerUser==u.username)||(!b.managerUser&&b.manager&&b.manager==(u.name||u.username)))?'selected':''}>${esc(u.name||u.username)}</option>`).join('')}</select>`:`<input id="b_mgr" value="${esc(b.manager||'')}" placeholder="لا يوجد مستخدمون مكوَّدون">`;
  page((id?'✏️ تعديل فرع':'➕ فرع جديد'),'<button class="btn o" title="رجوع" onclick="brBack()">↩️</button>',`
   <div class="card"><div class="grid2">
@@ -1730,7 +1921,8 @@ function memHome(){
 }
 function memAdd(){
  const sm=window._staffMap||{};const online=window._online||{};
- page('➕ إضافة مستخدم',`${memBack()} <button class="btn" onclick="userEdit()">➕ مستخدم جديد</button>`,`
+ const _mx=+(ST.company&&ST.company.max_users)||0,_nu=(window._users||[]).length;
+ page('➕ إضافة مستخدم',`${memBack()} <span class="pill" title="عدد المستخدمين / الحد المسموح">👥 ${_nu}${_mx?(' / '+_mx):''}</span> <button class="btn" ${_mx&&_nu>=_mx?'disabled title="تم الوصول للحد الأقصى — تواصل مع مزوّد البرنامج"':''} onclick="userEdit()">➕ مستخدم جديد</button>`,`
   <div class="card" style="overflow:auto"><table><tr><th>رقم</th><th>اسم المستخدم</th><th>الاسم</th><th>الوظيفة</th><th>كلمة المرور</th><th>الهاتف</th><th>الإيميل</th><th>الصلاحية</th><th>الحالة</th><th>مباشر الآن</th><th>تاريخ الإضافة</th><th></th></tr>
   ${(window._users||[]).map(u=>{const s=sm[u.username]||{};return `<tr><td>${esc(s.userNo||'')}</td><td><b>${esc(u.username)}</b></td><td>${esc(u.name||'')}</td><td>${esc(s.job||'')}</td><td>${s.pw?`<span class="pwm" data-pw="${esc(s.pw)}">••••••</span> <button class="btn o s" title="إظهار" onclick="pwReveal(this)">👁️</button>`:'<span class="muted">—</span>'}</td><td>${esc(s.phone||'')}</td><td>${esc(s.email||'')}</td><td>${roleAr(u.role)}</td><td>${u.active?'<span class="ok">نشط</span>':'<span class="low">موقوف</span>'}</td><td>${online[u.username]?'<span class="ok">● متصل</span>':'<span class="muted">—</span>'}</td><td class="muted">${s.addedAt?esc(new Date(s.addedAt).toLocaleDateString('en-GB')):''}</td>
    <td><button class="btn o s" title="تعديل" onclick='userEdit("${u.id}")'>✏️</button> ${u.role!='owner'?`<button class="btn r s" title="حذف" onclick="userDel('${u.id}','${esc(u.username)}')">🗑️</button>`:''}</td></tr>`}).join('')||'<tr><td colspan="12" class="muted">لا يوجد مستخدمون</td></tr>'}
@@ -2532,10 +2724,9 @@ PAGES.settings=async function(){
     <label style="font-size:13px"><input type="checkbox" checked disabled style="width:auto"> ✅ التأكيد (إلزامي)</label>
    </div>
    <button class="btn" style="margin-top:10px" onclick="saveFlow()">💾 حفظ دورة الاعتماد</button></div>
-  <div class="card"><b>الخادم (Supabase) — للمزامنة مع تطبيق الهاتف لاحقًا</b>
-   <p class="muted">الرابط الحالي: ${esc(ST.url)}</p>
-   <p class="muted">تطبيق الهاتف يمكنه الاتصال بنفس المشروع عبر نفس واجهة الدوال (توكن + RPC) لمشاركة البيانات.</p>
-   <button class="btn o" onclick="screenConfig()">🔁 تغيير الخادم / ربط مشروع آخر</button></div>
+  <div class="card"><b>🖥️ السيرفر</b>
+   <p class="muted">بيانات الشركة محفوظة على: <b>${esc((ST.srv&&ST.srv.code)=='S1'?'Supabase السحابي (الرئيسي)':('سيرفر خاص '+((ST.srv&&ST.srv.code)||'')))}</b> • كود الشركة: <b>${esc((ST.company&&ST.company.code)||'')}</b></p>
+   <p class="muted">اختيار السيرفر ونقل البيانات يتم من لوحة المشرف العام.</p></div>
   <div class="card"><b>الحساب</b><p class="muted">${esc(ST.user.name||ST.user.username)} • ${roleAr(ST.role)}</p>
    <button class="btn r" onclick="logout()">تسجيل الخروج</button></div>`);
 }
