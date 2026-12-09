@@ -476,9 +476,12 @@ returns json language plpgsql security definer stable as $$
 begin
   perform erp_srv_ok(_secret);
   return json_build_object('code',erp_my_code(),'db_size',pg_database_size(current_database()),
+    'docs_size',pg_total_relation_size('erp_docs'),
     'version',version(),
     'companies',coalesce((select json_agg(json_build_object('id',c.id,'name',c.name,'code',c.code,'server_code',c.server_code,
-        'docs',(select count(*) from erp_docs d where d.company_id=c.id))) from erp_companies c),'[]'::json));
+        'docs',coalesce(x.n,0),'bytes',coalesce(x.b,0),'images',coalesce(x.im,0)) order by c.code)
+      from erp_companies c left join (select company_id, count(*) n, sum(pg_column_size(data))::bigint b,
+          count(*) filter (where collection='pimg') im from erp_docs group by company_id) x on x.company_id=c.id),'[]'::json));
 end $$;
 
 create or replace function erp_srv_export(_secret text,_company uuid,_part text,_offset int default 0,_limit int default 200)
