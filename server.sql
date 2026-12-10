@@ -625,7 +625,7 @@ create or replace function erp_site_ok(_company uuid,_token text) returns jsonb 
 declare w jsonb;
 begin
   select data->'v' into w from erp_docs where company_id=_company and collection='kv' and id='website';
-  if w is not null and coalesce((w->>'published')::boolean,false) then return w; end if;
+  if w is not null and coalesce(w->>'published','')='true' then return w; end if;
   if _token is not null and exists(select 1 from erp_sessions s join erp_users u on u.id=s.user_id
       where s.token=_token and s.expires_at>now() and u.company_id=_company) then return coalesce(w,'{}'::jsonb); end if;
   return null;
@@ -645,7 +645,7 @@ begin
           and coalesce(data->>'active','true')<>'false' and coalesce(data->>'raw','false')<>'true' and coalesce(data->>'kind','sale') in ('sale','service')
           and coalesce(data->>'web','')<>'hide' and coalesce(data->>'category','')<>''
           and not (coalesce(w->'hideCats','[]'::jsonb) ? (data->>'category')) group by 1) x),
-    'branches',case when coalesce((w->>'showBranches')::boolean,false) then (select coalesce(json_agg(json_build_object('name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city')),'[]'::json)
+    'branches',case when coalesce(w->>'showBranches','')='true' then (select coalesce(json_agg(json_build_object('name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city')),'[]'::json)
         from erp_docs where company_id=_company and collection='branch') else '[]'::json end);
 end $$;
 
@@ -654,9 +654,9 @@ returns json language plpgsql security definer stable as $$
 declare w jsonb;
 begin
   w := erp_site_ok(_company,_token);
-  if w is null or coalesce((w->>'showProducts')::boolean,true)=false then return '[]'::json; end if;
+  if w is null or coalesce(w->>'showProducts','true')='false' then return '[]'::json; end if;
   return coalesce((select json_agg(json_build_object('id',id,'name',data->>'name','price',data->'price','cat',data->>'category','brand',data->>'brand',
-      'unit',data->>'unit','sku',data->>'sku','img',coalesce((data->>'hasImg')::boolean,false) or (data ? 'img'),'tx',coalesce(data->>'taxable','true')<>'false',
+      'unit',data->>'unit','sku',data->>'sku','img',coalesce(data->>'hasImg','')='true' or (data ? 'img'),'tx',coalesce(data->>'taxable','true')<>'false',
       'av',coalesce(data->>'track','true')='false' or coalesce((data->>'stock')::numeric,0)>0,'desc',data->>'webDesc') order by o)
     from (select id,data,row_number() over (order by data->>'name') o from erp_docs where company_id=_company and collection='product'
       and coalesce(data->>'active','true')<>'false' and coalesce(data->>'raw','false')<>'true' and coalesce(data->>'kind','sale') in ('sale','service')
@@ -664,7 +664,7 @@ begin
       and (_ids is null or id = any(_ids))
       and (coalesce(_q,'')='' or data->>'name' ilike '%'||_q||'%' or data->>'sku'=_q)
       and (coalesce(_cat,'')='' or data->>'category'=_cat)
-      and (coalesce((w->>'hideOut')::boolean,false)=false or coalesce(data->>'track','true')='false' or coalesce((data->>'stock')::numeric,0)>0)
+      and (coalesce(w->>'hideOut','')<>'true' or coalesce(data->>'track','true')='false' or coalesce((data->>'stock')::numeric,0)>0)
       order by data->>'name' offset coalesce(_offset,0) limit least(coalesce(_limit,24),60)) t),'[]'::json);
 end $$;
 
@@ -679,3 +679,556 @@ revoke execute on function erp_site_ok(uuid,text) from public, anon, authenticat
 grant execute on function erp_site_get(uuid,text) to anon, authenticated;
 grant execute on function erp_site_products(uuid,text,text,text[],int,int,text) to anon, authenticated;
 grant execute on function erp_site_imgs(uuid,text[],text) to anon, authenticated;
+
+-- ===== Website v2: accounts, orders, coupons, shipping, offers, banners, analytics. Safe to re-run =====
+create or replace function erp_jinc(j jsonb,k1 text,k2 text,n numeric) returns jsonb language sql immutable as $$
+  select case when k2 is null then jsonb_set(coalesce(j,'{}'::jsonb),array[k1],to_jsonb(coalesce((j->>k1)::numeric,0)+n),true)
+  else jsonb_set(jsonb_set(coalesce(j,'{}'::jsonb),array[k1],coalesce(j->k1,'{}'::jsonb),true),array[k1,k2],to_jsonb(coalesce((j->k1->>k2)::numeric,0)+n),true) end $$;
+create or replace function erp_site_doc(_company uuid,_col text,_id text) returns jsonb language sql security definer stable as $$
+  select data from erp_docs where company_id=_company and collection=_col and id=_id $$;
+create or replace function erp_site_put(_company uuid,_col text,_id text,_d jsonb) returns void language sql security definer as $$
+  insert into erp_docs(company_id,collection,id,data,updated_at) values(_company,_col,_id,_d,now())
+  on conflict(company_id,collection,id) do update set data=excluded.data, updated_at=now() $$;
+create or replace function erp_site_today() returns text language sql stable as $$ select to_char(now() at time zone 'Asia/Riyadh','YYYY-MM-DD') $$;
+-- product view for the site: price list / offers / availability come from the cache built in the app (kv webcache)
+create or replace function erp_site_items(_company uuid,_w jsonb) returns table(id text,d jsonb,price numeric,oldp numeric,offer text,qty numeric) language sql security definer stable as $$
+  with c as (select coalesce(erp_site_doc(_company,'kv','webcache')->'v','{}'::jsonb) v)
+  select p.id,p.data,
+    coalesce((c.v->'price'->>p.id)::numeric,(p.data->>'price')::numeric,0),
+    (c.v->'old'->>p.id)::numeric, c.v->'offer'->>p.id,
+    case when coalesce(p.data->>'track','true')='false' or coalesce(p.data->>'kind','sale')='service' then 999999
+      else coalesce((c.v->'qty'->>p.id)::numeric,(p.data->>'stock')::numeric,0) end
+  from erp_docs p, c where p.company_id=_company and p.collection='product'
+    and coalesce(p.data->>'active','true')<>'false' and coalesce(p.data->>'raw','false')<>'true' and coalesce(p.data->>'kind','sale') in ('sale','service')
+    and coalesce(p.data->>'web','')<>'hide' and not (coalesce(_w->'hideCats','[]'::jsonb) ? coalesce(p.data->>'category','')) $$;
+
+create or replace function erp_site_get2(_company uuid,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; c erp_companies; td text := erp_site_today();
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null then return json_build_object('published',false); end if;
+  select * into c from erp_companies where id=_company;
+  return json_build_object('published',true,'company',json_build_object('name',c.name,'logo',c.logo,'link',c.link),
+    'site',(w - 'coupons') || jsonb_build_object(
+       'banners',(select coalesce(jsonb_agg(b),'[]'::jsonb) from jsonb_array_elements(coalesce(w->'banners','[]'::jsonb)) b where coalesce(b->>'active','true')<>'false' and coalesce(b->>'from','')<=td and (coalesce(b->>'to','')='' or b->>'to'>=td)),
+       'offers',(select coalesce(jsonb_agg(o - 'ids'),'[]'::jsonb) from jsonb_array_elements(coalesce(w->'offers','[]'::jsonb)) o where coalesce(o->>'active','true')<>'false' and coalesce(o->>'from','')<=td and (coalesce(o->>'to','')='' or o->>'to'>=td)),
+       'hasCoupons',exists(select 1 from jsonb_array_elements(coalesce(w->'coupons','[]'::jsonb)) x where coalesce(x->>'active','true')<>'false')),
+    'tax',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='tax'),
+    'cur',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='currency'),
+    'cats',(select coalesce(json_agg(json_build_object('c',cat,'n',n)),'[]'::json) from (select d->>'category' cat,count(*) n from erp_site_items(_company,w) where coalesce(d->>'category','')<>'' group by 1) x),
+    'brands',(select coalesce(json_agg(json_build_object('b',br,'n',n) order by n desc),'[]'::json) from (select d->>'brand' br,count(*) n from erp_site_items(_company,w) where coalesce(d->>'brand','')<>'' group by 1) x),
+    'branches',case when coalesce(w->>'showBranches','')='true' then (select coalesce(json_agg(json_build_object('name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city')),'[]'::json) from erp_docs where company_id=_company and collection='branch') else '[]'::json end);
+end $$;
+
+create or replace function erp_site_list(_company uuid,_p jsonb,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; q text := nullif(_p->>'q',''); lim int := least(coalesce((_p->>'lim')::int,24),60); total int; rows json; ids text[];
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null or coalesce(w->>'showProducts','true')='false' then return json_build_object('total',0,'items','[]'::json); end if;
+  if _p ? 'ids' then ids := array(select jsonb_array_elements_text(_p->'ids')); end if;
+  if nullif(_p->>'offer','') is not null then
+    ids := array(select jsonb_array_elements_text(coalesce((select o->'ids' from jsonb_array_elements(coalesce(w->'offers','[]'::jsonb)) o where o->>'id'=_p->>'offer' limit 1),'[]'::jsonb)));
+  end if;
+  with f as (select * from erp_site_items(_company,w) i where (ids is null or i.id=any(ids))
+      and (q is null or i.d->>'name' ilike '%'||q||'%' or i.d->>'sku'=q or i.d->>'brand' ilike '%'||q||'%')
+      and (coalesce(_p->>'cat','')='' or i.d->>'category'=_p->>'cat') and (coalesce(_p->>'brand','')='' or i.d->>'brand'=_p->>'brand')
+      and (coalesce(w->>'hideOut','')<>'true' or i.qty>0)
+      and (coalesce(_p->>'avail','')<>'true' or i.qty>0)
+      and (coalesce(_p->>'deals','')<>'true' or i.oldp is not null))
+  select count(*)::int,(select coalesce(json_agg(json_build_object('id',id,'name',d->>'name','price',price,'old',oldp,'offer',offer,'cat',d->>'category','brand',d->>'brand','unit',d->>'unit','sku',d->>'sku',
+        'img',coalesce(d->>'hasImg','')='true' or (d ? 'img'),'tx',coalesce(d->>'taxable','true')<>'false','q',case when coalesce(w->>'showQty','')='true' then least(qty,9999) else null end,
+        'av',qty>0,'low',qty>0 and qty<=coalesce((w->>'lowQty')::numeric,3),'desc',d->>'webDesc')),'[]'::json) from (select * from f
+        order by case when _p->>'sort'='pa' then price end asc, case when _p->>'sort'='pd' then price end desc, case when _p->>'sort'='new' then d->>'_c' end desc, (qty>0) desc, d->>'name'
+        offset coalesce((_p->>'off')::int,0) limit lim) t)
+    into total, rows from f;
+  return json_build_object('total',total,'items',rows);
+end $$;
+
+-- ---- customer accounts ----
+create or replace function erp_site_norm(m text) returns text language sql immutable as $$
+  select case when x like '966%' then '0'||substr(x,4) when length(x)=9 and x like '5%' then '0'||x else x end from (select regexp_replace(coalesce(m,''),'[^0-9]','','g') x) t $$;
+create or replace function erp_site_sess(_company uuid,_c text) returns json language plpgsql security definer as $$
+declare tok text := encode(gen_random_bytes(24),'hex'); u jsonb;
+begin
+  perform erp_site_put(_company,'websess',tok,jsonb_build_object('c',_c,'exp',extract(epoch from now()+interval '90 days')));
+  u := erp_site_doc(_company,'webcust',_c);
+  return json_build_object('token',tok,'name',u->>'name','mobile',_c,'email',u->>'email');
+end $$;
+create or replace function erp_site_auth(_company uuid,_tok text) returns text language plpgsql security definer stable as $$
+declare s jsonb;
+begin
+  s := erp_site_doc(_company,'websess',coalesce(_tok,''));
+  if s is null or (s->>'exp')::numeric < extract(epoch from now()) then raise exception 'SITE_AUTH'; end if;
+  return s->>'c';
+end $$;
+create or replace function erp_site_reg(_company uuid,_name text,_mobile text,_email text,_pass text) returns json language plpgsql security definer as $$
+declare m text := erp_site_norm(_mobile);
+begin
+  if erp_site_ok(_company,null) is null then raise exception 'SITE_CLOSED'; end if;
+  if m !~ '^05[0-9]{8}$' then raise exception 'BAD_MOBILE'; end if;
+  if length(coalesce(_pass,''))<6 or coalesce(trim(_name),'')='' then raise exception 'MISSING'; end if;
+  if erp_site_doc(_company,'webcust',m) is not null then raise exception 'EXISTS'; end if;
+  perform erp_site_put(_company,'webcust',m,jsonb_build_object('name',trim(_name),'mobile',m,'email',trim(coalesce(_email,'')),'ph',crypt(_pass,gen_salt('bf')),'at',extract(epoch from now())*1000,'orders',0));
+  perform erp_site_put(_company,'webstat',erp_site_today(),erp_jinc(erp_site_doc(_company,'webstat',erp_site_today()),'regs',null,1));
+  return erp_site_sess(_company,m);
+end $$;
+create or replace function erp_site_login(_company uuid,_mobile text,_pass text) returns json language plpgsql security definer as $$
+declare m text := erp_site_norm(_mobile); u jsonb;
+begin
+  if erp_site_ok(_company,null) is null then raise exception 'SITE_CLOSED'; end if;
+  u := erp_site_doc(_company,'webcust',m);
+  if u is null or u->>'ph' <> crypt(coalesce(_pass,''),u->>'ph') or coalesce(u->>'blocked','')='true' then raise exception 'BAD_CREDENTIALS'; end if;
+  return erp_site_sess(_company,m);
+end $$;
+create or replace function erp_site_me(_company uuid,_tok text) returns json language plpgsql security definer stable as $$
+declare m text := erp_site_auth(_company,_tok); u jsonb := erp_site_doc(_company,'webcust',m);
+begin
+  return json_build_object('name',u->>'name','mobile',m,'email',u->>'email','address',u->'address',
+    'orders',(select coalesce(json_agg(json_build_object('no',data->>'no','at',data->'at','total',data->'total','status',data->>'status','track',data->>'track','carrier',data->>'carrier','items',jsonb_array_length(coalesce(data->'items','[]'::jsonb))) order by data->>'at' desc),'[]'::json)
+       from erp_docs where company_id=_company and collection='weborder' and data->>'cust'=m));
+end $$;
+-- ---- carts (abandoned cart tracking), notify-me, coupons ----
+create or replace function erp_site_cart(_company uuid,_tok text,_items jsonb) returns json language plpgsql security definer as $$
+declare m text := erp_site_auth(_company,_tok); u jsonb := erp_site_doc(_company,'webcust',m);
+begin
+  perform erp_site_put(_company,'webcart',m,jsonb_build_object('cust',m,'name',u->>'name','items',coalesce(_items,'[]'::jsonb),'at',extract(epoch from now())*1000,'converted',false));
+  return json_build_object('ok',true);
+end $$;
+create or replace function erp_site_notify(_company uuid,_tok text,_pid text) returns json language plpgsql security definer as $$
+declare m text := erp_site_auth(_company,_tok); u jsonb := erp_site_doc(_company,'webcust',m); p jsonb := erp_site_doc(_company,'product',_pid);
+begin
+  if p is null then raise exception 'NOT_FOUND'; end if;
+  perform erp_site_put(_company,'webnotify',_pid||':'||m,jsonb_build_object('pid',_pid,'pname',p->>'name','cust',m,'name',u->>'name','at',extract(epoch from now())*1000,'done',false));
+  return json_build_object('ok',true);
+end $$;
+create or replace function erp_site_coupon_calc(_company uuid,_w jsonb,_code text,_sub numeric,_cust text) returns jsonb language plpgsql security definer stable as $$
+declare c jsonb; used int; d numeric; td text := erp_site_today();
+begin
+  if coalesce(trim(_code),'')='' then return null; end if;
+  select x into c from jsonb_array_elements(coalesce(_w->'coupons','[]'::jsonb)) x where upper(x->>'code')=upper(trim(_code)) limit 1;
+  if c is null or not coalesce(c->>'active','true')<>'false' then raise exception 'COUPON_INVALID'; end if;
+  if coalesce(c->>'from','')>td or (coalesce(c->>'to','')<>'' and c->>'to'<td) then raise exception 'COUPON_EXPIRED'; end if;
+  if _sub < coalesce((c->>'min')::numeric,0) then raise exception 'COUPON_MIN:%',c->>'min'; end if;
+  select count(*) into used from erp_docs where company_id=_company and collection='weborder' and upper(data->>'coupon')=upper(c->>'code') and coalesce(data->>'status','')<>'cancelled';
+  if coalesce((c->>'max')::int,0)>0 and used>=(c->>'max')::int then raise exception 'COUPON_USED_UP'; end if;
+  if coalesce(c->>'once','')='true' and _cust is not null and exists(select 1 from erp_docs where company_id=_company and collection='weborder' and upper(data->>'coupon')=upper(c->>'code') and data->>'cust'=_cust and coalesce(data->>'status','')<>'cancelled') then raise exception 'COUPON_USED_UP'; end if;
+  d := case when c->>'type'='p' then round(_sub*coalesce((c->>'value')::numeric,0)/100,2) else coalesce((c->>'value')::numeric,0) end;
+  if coalesce((c->>'cap')::numeric,0)>0 then d := least(d,(c->>'cap')::numeric); end if;
+  return jsonb_build_object('code',c->>'code','disc',least(d,_sub),'freeShip',coalesce(c->>'freeShip','')='true');
+end $$;
+create or replace function erp_site_coupon(_company uuid,_code text,_sub numeric) returns json language plpgsql security definer stable as $$
+declare w jsonb := erp_site_ok(_company,null);
+begin
+  if w is null then raise exception 'SITE_CLOSED'; end if;
+  return erp_site_coupon_calc(_company,w,_code,_sub,null);
+end $$;
+-- ---- place order (prices, stock, shipping and coupon recomputed on the server) ----
+create or replace function erp_site_order(_company uuid,_tok text,_o jsonb) returns json language plpgsql security definer as $$
+declare w jsonb; m text; u jsonb; it jsonb; r record; items jsonb := '[]'::jsonb; sub numeric := 0; vat numeric := 0; tax numeric; cp jsonb; disc numeric := 0;
+  z jsonb; fee numeric := 0; no text; n int; tot numeric; pay text := coalesce(_o->>'pay','cod'); st jsonb; td text := erp_site_today();
+begin
+  w := erp_site_ok(_company,null); if w is null then raise exception 'SITE_CLOSED'; end if;
+  m := erp_site_auth(_company,_tok); u := erp_site_doc(_company,'webcust',m);
+  tax := coalesce((select (data->>'v')::numeric from erp_docs where company_id=_company and collection='kv' and id='tax'),0);
+  for it in select * from jsonb_array_elements(coalesce(_o->'items','[]'::jsonb)) loop
+    select * into r from erp_site_items(_company,w) i where i.id=it->>'id';
+    if r.id is null then raise exception 'ITEM_GONE:%',it->>'id'; end if;
+    if coalesce((it->>'q')::numeric,0)<=0 then continue; end if;
+    if coalesce(w->>'backorder','')<>'true' and r.qty < (it->>'q')::numeric then raise exception 'NO_STOCK:%',r.d->>'name'; end if;
+    items := items || jsonb_build_object('productId',r.id,'name',r.d->>'name','sku',r.d->>'sku','qty',(it->>'q')::numeric,'price',r.price,'taxable',coalesce(r.d->>'taxable','true')<>'false','offer',r.offer);
+    sub := sub + r.price*(it->>'q')::numeric;
+  end loop;
+  if jsonb_array_length(items)=0 then raise exception 'EMPTY'; end if;
+  if sub < coalesce((w->'ship'->>'minOrder')::numeric,0) then raise exception 'MIN_ORDER:%',w->'ship'->>'minOrder'; end if;
+  cp := erp_site_coupon_calc(_company,w,_o->>'coupon',sub,m); if cp is not null then disc := (cp->>'disc')::numeric; end if;
+  if coalesce(_o->>'method','delivery')='pickup' then fee := 0;
+  else
+    select x into z from jsonb_array_elements(coalesce(w->'ship'->'zones','[]'::jsonb)) x where x->>'name'=_o->>'zone' limit 1;
+    if z is null and jsonb_array_length(coalesce(w->'ship'->'zones','[]'::jsonb))>0 then raise exception 'BAD_ZONE'; end if;
+    fee := coalesce((z->>'fee')::numeric,0);
+    if coalesce((w->'ship'->>'freeOver')::numeric,0)>0 and sub-disc >= (w->'ship'->>'freeOver')::numeric then fee := 0; end if;
+    if cp is not null and (cp->>'freeShip'='true') then fee := 0; end if;
+  end if;
+  select coalesce(sum(case when (x->>'taxable'='true') then (x->>'price')::numeric*(x->>'qty')::numeric else 0 end),0) into vat from jsonb_array_elements(items) x;
+  vat := round(((vat*(case when sub>0 then (sub-disc)/sub else 1 end)) + fee) * tax/100,2);
+  tot := round(sub-disc+fee+vat,2);
+  select count(*)+1 into n from erp_docs where company_id=_company and collection='weborder';
+  no := 'W-'||lpad(n::text,5,'0');
+  perform erp_site_put(_company,'weborder',no,jsonb_build_object('no',no,'cust',m,'name',u->>'name','mobile',m,'email',u->>'email','items',items,'sub',sub,'disc',disc,'coupon',cp->>'code',
+    'method',coalesce(_o->>'method','delivery'),'zone',_o->>'zone','address',_o->'address','shipFee',fee,'vat',vat,'total',tot,'pay',pay,'note',_o->>'note','branch',_o->>'branch',
+    'status',case when pay in ('cod','bank','pickup') then 'new' else 'pending_pay' end,'at',extract(epoch from now())*1000,'log',jsonb_build_array(jsonb_build_object('s','new','at',extract(epoch from now())*1000))));
+  perform erp_site_put(_company,'webcust',m,u || jsonb_build_object('orders',coalesce((u->>'orders')::int,0)+1,'address',_o->'address','lastOrder',extract(epoch from now())*1000));
+  update erp_docs set data=data||'{"converted":true}'::jsonb where company_id=_company and collection='webcart' and id=m;
+  st := erp_site_doc(_company,'webstat',td); st := erp_jinc(st,'orders',null,1); st := erp_jinc(st,'revenue',null,tot);
+  for it in select * from jsonb_array_elements(items) loop st := erp_jinc(st,'bought',it->>'productId',(it->>'qty')::numeric); end loop;
+  perform erp_site_put(_company,'webstat',td,st);
+  return json_build_object('no',no,'total',tot,'sub',sub,'disc',disc,'shipFee',fee,'vat',vat,'pay',pay);
+end $$;
+-- ---- analytics events (batched from the site) ----
+create or replace function erp_site_track(_company uuid,_e jsonb) returns json language plpgsql security definer as $$
+declare st jsonb; td text := erp_site_today(); x text; n int := 0;
+begin
+  if erp_site_ok(_company,null) is null then return json_build_object('ok',false); end if;
+  st := erp_site_doc(_company,'webstat',td);
+  if coalesce(_e->>'visit','')='true' then st := erp_jinc(st,'visits',null,1); if coalesce(_e->>'newVisitor','')='true' then st := erp_jinc(st,'uniq',null,1); end if; end if;
+  for x in select jsonb_array_elements_text(coalesce(_e->'impr','[]'::jsonb)) loop n:=n+1; exit when n>120; st := erp_jinc(st,'impr',x,1); end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'view','[]'::jsonb)) loop st := erp_jinc(st,'views',x,1); end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'cart','[]'::jsonb)) loop st := erp_jinc(st,'cart',x,1); end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'search','[]'::jsonb)) loop st := erp_jinc(st,'search',left(lower(x),40),1); end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'banner','[]'::jsonb)) loop st := erp_jinc(st,'banner',left(x,40),1); end loop;
+  if coalesce(_e->>'checkout','')='true' then st := erp_jinc(st,'checkouts',null,1); end if;
+  perform erp_site_put(_company,'webstat',td,st);
+  return json_build_object('ok',true);
+end $$;
+revoke execute on function erp_site_doc(uuid,text,text) from public, anon, authenticated;
+revoke execute on function erp_site_put(uuid,text,text,jsonb) from public, anon, authenticated;
+revoke execute on function erp_site_items(uuid,jsonb) from public, anon, authenticated;
+revoke execute on function erp_site_auth(uuid,text) from public, anon, authenticated;
+revoke execute on function erp_site_sess(uuid,text) from public, anon, authenticated;
+revoke execute on function erp_site_coupon_calc(uuid,jsonb,text,numeric,text) from public, anon, authenticated;
+grant execute on function erp_site_get2(uuid,text) to anon, authenticated;
+grant execute on function erp_site_list(uuid,jsonb,text) to anon, authenticated;
+grant execute on function erp_site_reg(uuid,text,text,text,text) to anon, authenticated;
+grant execute on function erp_site_login(uuid,text,text) to anon, authenticated;
+grant execute on function erp_site_me(uuid,text) to anon, authenticated;
+grant execute on function erp_site_cart(uuid,text,jsonb) to anon, authenticated;
+grant execute on function erp_site_notify(uuid,text,text) to anon, authenticated;
+grant execute on function erp_site_coupon(uuid,text,numeric) to anon, authenticated;
+grant execute on function erp_site_order(uuid,text,jsonb) to anon, authenticated;
+grant execute on function erp_site_track(uuid,jsonb) to anon, authenticated;
+-- ===== server health (authorised by the server secret) =====
+create or replace function erp_srv_health(_secret text) returns json language plpgsql security definer stable as $$
+begin
+  perform erp_srv_ok(_secret);
+  return json_build_object('code',erp_my_code(),'now',now(),'db_size',pg_database_size(current_database()),'docs',(select count(*) from erp_docs),
+    'sessions',(select count(*) from erp_sessions where expires_at>now()),'version',split_part(version(),' ',2),
+    'companies',(select coalesce(json_agg(json_build_object('id',c.id,'name',c.name,'code',c.code,'home',c.server_code,'replica',r.branch_id is not null or r.company_id is not null,'branch',r.branch_id,
+        'docs',(select count(*) from erp_docs d where d.company_id=c.id),'queue',(select count(*) from erp_docs d where d.company_id=c.id and d.collection='syncq'))),'[]'::json)
+      from erp_companies c left join erp_replicas r on r.company_id=c.id));
+end $$;
+grant execute on function erp_srv_health(text) to anon, authenticated;
+
+-- ===== website v3: social proof, first-order discount, site categories, favorites, geo analytics, campaigns, cancel =====
+create or replace function erp_site_nz(t text) returns text language sql immutable as $$
+  select translate(lower(coalesce(t,'')),chr(1571)||chr(1573)||chr(1570)||chr(1577)||chr(1609)||chr(1600),chr(1575)||chr(1575)||chr(1575)||chr(1607)||chr(1610)) $$;
+create or replace function erp_site_sum(_company uuid,_key text,_days int) returns jsonb language sql security definer stable as $$
+  select coalesce(jsonb_object_agg(k,s),'{}'::jsonb) from (
+    select e.k,sum(e.v::numeric) s from erp_docs d, jsonb_each_text(coalesce(d.data->_key,'{}'::jsonb)) e(k,v)
+    where d.company_id=_company and d.collection='webstat' and d.id>=to_char((now() at time zone 'Asia/Riyadh')::date-(_days-1),'YYYY-MM-DD')
+    group by e.k) x $$;
+create or replace function erp_site_live(_company uuid,_pid text) returns void language plpgsql security definer as $$
+declare d jsonb; t numeric := floor(extract(epoch from now())); a jsonb;
+begin
+  if erp_site_doc(_company,'product',_pid) is null then return; end if;
+  d := erp_site_doc(_company,'weblive',_pid);
+  select coalesce(jsonb_agg(x),'[]'::jsonb) into a from (select x from jsonb_array_elements(coalesce(d->'t','[]'::jsonb)) x
+    where (x#>>'{}')::numeric > t-1800 order by (x#>>'{}')::numeric desc limit 40) z;
+  perform erp_site_put(_company,'weblive',_pid,jsonb_build_object('t',a || to_jsonb(t)));
+end $$;
+
+create or replace function erp_site_get2(_company uuid,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; c erp_companies; td text := erp_site_today(); cv jsonb;
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null then return json_build_object('published',false); end if;
+  select * into c from erp_companies where id=_company;
+  cv := coalesce(erp_site_doc(_company,'kv','webcache')->'v','{}'::jsonb);
+  return json_build_object('published',true,'company',json_build_object('name',c.name,'logo',c.logo,'link',c.link),
+    'site',(w - 'coupons') || jsonb_build_object(
+       'banners',(select coalesce(jsonb_agg(b),'[]'::jsonb) from jsonb_array_elements(coalesce(w->'banners','[]'::jsonb)) b where coalesce(b->>'active','true')<>'false' and coalesce(b->>'from','')<=td and (coalesce(b->>'to','')='' or b->>'to'>=td)),
+       'offers',(select coalesce(jsonb_agg(o - 'ids'),'[]'::jsonb) from jsonb_array_elements(coalesce(w->'offers','[]'::jsonb)) o where coalesce(o->>'active','true')<>'false' and coalesce(o->>'from','')<=td and (coalesce(o->>'to','')='' or o->>'to'>=td)),
+       'hasCoupons',exists(select 1 from jsonb_array_elements(coalesce(w->'coupons','[]'::jsonb)) x where coalesce(x->>'active','true')<>'false')),
+    'tax',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='tax'),
+    'cur',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='currency'),
+    'cats',(select coalesce(json_agg(json_build_object('c',cat,'n',n)),'[]'::json) from (select d->>'category' cat,count(*) n from erp_site_items(_company,w) where coalesce(d->>'category','')<>'' group by 1) x),
+    'brands',(select coalesce(json_agg(json_build_object('b',br,'n',n) order by n desc),'[]'::json) from (select d->>'brand' br,count(*) n from erp_site_items(_company,w) where coalesce(d->>'brand','')<>'' group by 1) x),
+    'scnt',(select coalesce(jsonb_object_agg(k,jsonb_array_length(v)),'{}'::jsonb) from jsonb_each(case when jsonb_typeof(cv->'scat')='object' then cv->'scat' else '{}'::jsonb end) e(k,v) where jsonb_typeof(v)='array'),
+    'popular',(select coalesce(json_agg(k order by s desc),'[]'::json) from (select k,s from jsonb_each_text(erp_site_sum(_company,'search',7)) e(k,s) order by s::numeric desc limit 8) x),
+    'news',(select json_build_object('id',id,'title',data->>'title','text',data->>'text','link',data->>'link','img',data->>'img','at',data->'at') from erp_docs
+       where company_id=_company and collection='webcamp' and coalesce(data->>'site','')='true' and data->>'aud'='all' and coalesce((data->>'at')::numeric,0) > extract(epoch from now()-interval '14 days')*1000
+       order by (data->>'at')::numeric desc limit 1),
+    'branches',case when coalesce(w->>'showBranches','')='true' then (select coalesce(json_agg(json_build_object('name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city')),'[]'::json) from erp_docs where company_id=_company and collection='branch') else '[]'::json end);
+end $$;
+
+create or replace function erp_site_list(_company uuid,_p jsonb,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; q text := nullif(erp_site_nz(_p->>'q'),''); rawq text := nullif(trim(coalesce(_p->>'q','')),''); lim int := least(coalesce(nullif(_p->>'lim','')::int,24),60); total int; rows json; ids text[];
+  cv jsonb; hb jsonb := '{}'::jsonb; hc jsonb := '{}'::jsonb; pr boolean; nowe numeric := extract(epoch from now()); srt text := coalesce(_p->>'sort','');
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null or coalesce(w->>'showProducts','true')='false' then return json_build_object('total',0,'items','[]'::json); end if;
+  cv := coalesce(erp_site_doc(_company,'kv','webcache')->'v','{}'::jsonb);
+  pr := coalesce(w->'proof'->>'on','')='true';
+  if pr or srt='pop' then hb := erp_site_sum(_company,'bought',7); end if;
+  if pr then hc := erp_site_sum(_company,'cart',2); end if;
+  if _p ? 'ids' then ids := array(select jsonb_array_elements_text(_p->'ids')); end if;
+  if nullif(_p->>'offer','') is not null then
+    ids := array(select jsonb_array_elements_text(coalesce((select o->'ids' from jsonb_array_elements(coalesce(w->'offers','[]'::jsonb)) o where o->>'id'=_p->>'offer' limit 1),'[]'::jsonb)));
+  end if;
+  if nullif(_p->>'scat','') is not null then
+    ids := array(select jsonb_array_elements_text(case when jsonb_typeof(cv->'scat'->(_p->>'scat'))='array' then cv->'scat'->(_p->>'scat') else '[]'::jsonb end));
+  end if;
+  with f as (select * from erp_site_items(_company,w) i where (ids is null or i.id=any(ids))
+      and (q is null or erp_site_nz(i.d->>'name') like '%'||q||'%' or i.d->>'sku'=rawq or erp_site_nz(i.d->>'brand') like '%'||q||'%' or erp_site_nz(i.d->>'category') like '%'||q||'%' or erp_site_nz(i.d->>'nameEn') like '%'||q||'%')
+      and (coalesce(_p->>'cat','')='' or i.d->>'category'=_p->>'cat') and (coalesce(_p->>'brand','')='' or i.d->>'brand'=_p->>'brand')
+      and (coalesce(w->>'hideOut','')<>'true' or i.qty>0)
+      and (coalesce(_p->>'avail','')<>'true' or i.qty>0)
+      and i.price>=coalesce(nullif(_p->>'pmin','')::numeric,i.price)
+      and i.price<=coalesce(nullif(_p->>'pmax','')::numeric,i.price)
+      and (coalesce(_p->>'deals','')<>'true' or i.oldp is not null))
+  select count(*)::int,(select coalesce(json_agg(json_build_object('id',t.id,'name',t.d->>'name','nameEn',t.d->>'nameEn','price',t.price,'old',t.oldp,'offer',t.offer,'cat',t.d->>'category','brand',t.d->>'brand','unit',t.d->>'unit','sku',t.d->>'sku',
+        'img',coalesce(t.d->>'hasImg','')='true' or (t.d ? 'img'),'tx',coalesce(t.d->>'taxable','true')<>'false','q',case when coalesce(w->>'showQty','')='true' then least(t.qty,9999) else null end,
+        'av',t.qty>0,'low',t.qty>0 and t.qty<=coalesce(nullif(w->>'lowQty','')::numeric,3),'desc',t.d->>'webDesc',
+        'hb',case when pr then (hb->>t.id)::numeric end,'hc',case when pr then (hc->>t.id)::numeric end,
+        'hv',case when pr then (select count(*) from erp_docs l, jsonb_array_elements_text(coalesce(l.data->'t','[]'::jsonb)) x where l.company_id=_company and l.collection='weblive' and l.id=t.id and x::numeric>nowe-900) end)),'[]'::json)
+      from (select * from f
+        order by case when srt='pa' then f.price end asc, case when srt='pd' then f.price end desc, case when srt='new' then f.d->>'_c' end desc,
+          case when srt='pop' then coalesce((hb->>f.id)::numeric,0) end desc, case when srt='disc' then coalesce(f.oldp-f.price,0) end desc, (f.qty>0) desc, f.d->>'name'
+        offset coalesce(nullif(_p->>'off','')::int,0) limit lim) t)
+    into total, rows from f;
+  return json_build_object('total',total,'items',rows);
+end $$;
+
+create or replace function erp_site_sess(_company uuid,_c text) returns json language plpgsql security definer as $$
+declare tok text := encode(gen_random_bytes(24),'hex'); u jsonb;
+begin
+  perform erp_site_put(_company,'websess',tok,jsonb_build_object('c',_c,'exp',extract(epoch from now()+interval '90 days')));
+  u := erp_site_doc(_company,'webcust',_c);
+  return json_build_object('token',tok,'name',u->>'name','mobile',_c,'email',u->>'email','city',u->>'city','fav',coalesce(u->'fav','[]'::jsonb),
+    'orders',(select count(*) from erp_docs where company_id=_company and collection='weborder' and data->>'cust'=_c and coalesce(data->>'status','')<>'cancelled'));
+end $$;
+drop function if exists erp_site_reg(uuid,text,text,text,text);
+create or replace function erp_site_reg(_company uuid,_name text,_mobile text,_email text,_pass text,_sub boolean default true,_city text default '') returns json language plpgsql security definer as $$
+declare m text := erp_site_norm(_mobile);
+begin
+  if erp_site_ok(_company,null) is null then raise exception 'SITE_CLOSED'; end if;
+  if m !~ '^05[0-9]{8}$' then raise exception 'BAD_MOBILE'; end if;
+  if length(coalesce(_pass,''))<6 or coalesce(trim(_name),'')='' then raise exception 'MISSING'; end if;
+  if erp_site_doc(_company,'webcust',m) is not null then raise exception 'EXISTS'; end if;
+  perform erp_site_put(_company,'webcust',m,jsonb_build_object('name',left(trim(_name),80),'mobile',m,'email',left(trim(coalesce(_email,'')),120),'ph',crypt(_pass,gen_salt('bf')),'at',extract(epoch from now())*1000,'orders',0,
+    'sub',coalesce(_sub,true),'city',left(trim(coalesce(_city,'')),60)));
+  perform erp_site_put(_company,'webstat',erp_site_today(),erp_jinc(erp_site_doc(_company,'webstat',erp_site_today()),'regs',null,1));
+  return erp_site_sess(_company,m);
+end $$;
+create or replace function erp_site_me(_company uuid,_tok text) returns json language plpgsql security definer stable as $$
+declare m text := erp_site_auth(_company,_tok); u jsonb := erp_site_doc(_company,'webcust',m);
+begin
+  return json_build_object('name',u->>'name','mobile',m,'email',u->>'email','city',u->>'city','sub',coalesce(u->>'sub','true')<>'false','address',u->'address','fav',coalesce(u->'fav','[]'::jsonb),
+    'orders',(select coalesce(json_agg(json_build_object('no',data->>'no','at',data->'at','total',data->'total','status',data->>'status','track',data->>'track','carrier',data->>'carrier',
+        'items',(select coalesce(jsonb_agg(jsonb_build_object('name',x->>'name','qty',x->'qty','price',x->'price')),'[]'::jsonb) from jsonb_array_elements(coalesce(data->'items','[]'::jsonb)) x),
+        'log',data->'log','eta',data->>'eta','paid',coalesce(data->>'paid','')='true','pay',data->>'pay','disc',data->'disc','shipFee',data->'shipFee') order by data->>'at' desc),'[]'::json)
+       from erp_docs where company_id=_company and collection='weborder' and data->>'cust'=m));
+end $$;
+drop function if exists erp_site_favset(uuid,text,jsonb);
+create or replace function erp_site_favset(_company uuid,_tok text,_fav jsonb) returns json language plpgsql security definer as $$
+declare m text := erp_site_auth(_company,_tok); u jsonb := erp_site_doc(_company,'webcust',m); a jsonb;
+begin
+  select coalesce(jsonb_agg(x),'[]'::jsonb) into a from (select distinct left(x,80) x from jsonb_array_elements_text(case when jsonb_typeof(_fav)='array' then _fav when jsonb_typeof(_fav->'v')='array' then _fav->'v' else '[]'::jsonb end) x limit 200) z;
+  perform erp_site_put(_company,'webcust',m,u || jsonb_build_object('fav',a));
+  return json_build_object('ok',true,'fav',a);
+end $$;
+create or replace function erp_site_profile(_company uuid,_tok text,_p jsonb) returns json language plpgsql security definer as $$
+declare m text := erp_site_auth(_company,_tok); u jsonb := erp_site_doc(_company,'webcust',m);
+begin
+  u := u || jsonb_build_object('sub',coalesce(_p->>'sub','true')<>'false');
+  if coalesce(trim(_p->>'name'),'')<>'' then u := u || jsonb_build_object('name',left(trim(_p->>'name'),80)); end if;
+  if _p ? 'email' then u := u || jsonb_build_object('email',left(trim(coalesce(_p->>'email','')),120)); end if;
+  if _p ? 'city' then u := u || jsonb_build_object('city',left(trim(coalesce(_p->>'city','')),60)); end if;
+  perform erp_site_put(_company,'webcust',m,u);
+  return json_build_object('ok',true);
+end $$;
+create or replace function erp_site_cancel(_company uuid,_tok text,_no text) returns json language plpgsql security definer as $$
+declare m text := erp_site_auth(_company,_tok); o jsonb := erp_site_doc(_company,'weborder',_no);
+begin
+  if o is null or o->>'cust'<>m then raise exception 'NOT_FOUND'; end if;
+  if coalesce(o->>'status','') not in ('new','pending_pay') then raise exception 'CANT_CANCEL'; end if;
+  perform erp_site_put(_company,'weborder',_no,o || jsonb_build_object('status','cancelled','cancelBy','customer',
+    'log',coalesce(o->'log','[]'::jsonb) || jsonb_build_array(jsonb_build_object('s','cancelled','at',extract(epoch from now())*1000,'by','customer'))));
+  return json_build_object('ok',true);
+end $$;
+create or replace function erp_site_sub(_company uuid,_name text,_mobile text,_email text) returns json language plpgsql security definer as $$
+declare m text := erp_site_norm(_mobile); e text := lower(trim(coalesce(_email,''))); k text;
+begin
+  if erp_site_ok(_company,null) is null then raise exception 'SITE_CLOSED'; end if;
+  if m ~ '^05[0-9]{8}$' then k := m; elsif e ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then k := e; m := ''; else raise exception 'BAD_CONTACT'; end if;
+  perform erp_site_put(_company,'websub',left(k,120),jsonb_build_object('name',left(trim(coalesce(_name,'')),80),'mobile',m,'email',left(e,120),'at',extract(epoch from now())*1000,'on',true));
+  return json_build_object('ok',true);
+end $$;
+create or replace function erp_site_inbox(_company uuid,_tok text) returns json language plpgsql security definer stable as $$
+declare m text := erp_site_auth(_company,_tok);
+begin
+  return (select coalesce(json_agg(json_build_object('id',id,'title',data->>'title','text',data->>'text','link',data->>'link','img',data->>'img','at',data->'at') order by (data->>'at')::numeric desc),'[]'::json)
+    from (select id,data from erp_docs where company_id=_company and collection='webcamp' and coalesce(data->>'site','')='true'
+      and (data->>'aud'='all' or coalesce(data->'to','[]'::jsonb) ? m) order by (data->>'at')::numeric desc limit 30) x);
+end $$;
+
+create or replace function erp_site_order(_company uuid,_tok text,_o jsonb) returns json language plpgsql security definer as $$
+declare w jsonb; m text; u jsonb; it jsonb; r record; items jsonb := '[]'::jsonb; sub numeric := 0; vat numeric := 0; tax numeric; cp jsonb; disc numeric := 0; fd numeric := 0; fo jsonb;
+  z jsonb; fee numeric := 0; no text; n int; tot numeric; pay text := coalesce(_o->>'pay','cod'); st jsonb; td text := erp_site_today(); g text := left(coalesce(_o->>'geo',''),60);
+begin
+  w := erp_site_ok(_company,null); if w is null then raise exception 'SITE_CLOSED'; end if;
+  m := erp_site_auth(_company,_tok); u := erp_site_doc(_company,'webcust',m);
+  tax := coalesce((select (data->>'v')::numeric from erp_docs where company_id=_company and collection='kv' and id='tax'),0);
+  for it in select * from jsonb_array_elements(coalesce(_o->'items','[]'::jsonb)) loop
+    select * into r from erp_site_items(_company,w) i where i.id=it->>'id';
+    if r.id is null then raise exception 'ITEM_GONE:%',it->>'id'; end if;
+    if coalesce((it->>'q')::numeric,0)<=0 then continue; end if;
+    if coalesce(w->>'backorder','')<>'true' and r.qty < (it->>'q')::numeric then raise exception 'NO_STOCK:%',r.d->>'name'; end if;
+    items := items || jsonb_build_object('productId',r.id,'name',r.d->>'name','sku',r.d->>'sku','qty',(it->>'q')::numeric,'price',r.price,'taxable',coalesce(r.d->>'taxable','true')<>'false','offer',r.offer);
+    sub := sub + r.price*(it->>'q')::numeric;
+  end loop;
+  if jsonb_array_length(items)=0 then raise exception 'EMPTY'; end if;
+  if sub < coalesce((w->'ship'->>'minOrder')::numeric,0) then raise exception 'MIN_ORDER:%',w->'ship'->>'minOrder'; end if;
+  cp := erp_site_coupon_calc(_company,w,_o->>'coupon',sub,m); if cp is not null then disc := (cp->>'disc')::numeric; end if;
+  fo := w->'first';
+  if coalesce(fo->>'on','')='true' and sub >= coalesce((fo->>'min')::numeric,0) and (cp is null or coalesce(fo->>'combine','')='true')
+     and not exists(select 1 from erp_docs where company_id=_company and collection='weborder' and data->>'cust'=m and coalesce(data->>'status','')<>'cancelled') then
+    fd := case when fo->>'type'='v' then coalesce((fo->>'value')::numeric,0) else round(sub*coalesce((fo->>'value')::numeric,0)/100,2) end;
+    if coalesce((fo->>'cap')::numeric,0)>0 then fd := least(fd,(fo->>'cap')::numeric); end if;
+    fd := greatest(0,least(fd,sub-disc)); disc := disc+fd;
+  end if;
+  if coalesce(_o->>'method','delivery')='pickup' then fee := 0;
+  else
+    select x into z from jsonb_array_elements(coalesce(w->'ship'->'zones','[]'::jsonb)) x where x->>'name'=_o->>'zone' limit 1;
+    if z is null and jsonb_array_length(coalesce(w->'ship'->'zones','[]'::jsonb))>0 then raise exception 'BAD_ZONE'; end if;
+    fee := coalesce((z->>'fee')::numeric,0);
+    if coalesce((w->'ship'->>'freeOver')::numeric,0)>0 and sub-disc >= (w->'ship'->>'freeOver')::numeric then fee := 0; end if;
+    if cp is not null and (cp->>'freeShip'='true') then fee := 0; end if;
+  end if;
+  select coalesce(sum(case when (x->>'taxable'='true') then (x->>'price')::numeric*(x->>'qty')::numeric else 0 end),0) into vat from jsonb_array_elements(items) x;
+  vat := round(((vat*(case when sub>0 then (sub-disc)/sub else 1 end)) + fee) * tax/100,2);
+  tot := round(sub-disc+fee+vat,2);
+  select count(*)+1 into n from erp_docs where company_id=_company and collection='weborder';
+  no := 'W-'||lpad(n::text,5,'0');
+  while erp_site_doc(_company,'weborder',no) is not null loop n := n+1; no := 'W-'||lpad(n::text,5,'0'); end loop;
+  perform erp_site_put(_company,'weborder',no,jsonb_build_object('no',no,'cust',m,'name',u->>'name','mobile',m,'email',u->>'email','items',items,'sub',sub,'disc',disc,'coupon',cp->>'code','firstDisc',fd,
+    'method',coalesce(_o->>'method','delivery'),'zone',_o->>'zone','address',_o->'address','shipFee',fee,'vat',vat,'total',tot,'pay',pay,'note',left(coalesce(_o->>'note',''),500),'branch',_o->>'branch','geo',g,
+    'status',case when pay in ('cod','bank','pickup') then 'new' else 'pending_pay' end,'at',extract(epoch from now())*1000,'log',jsonb_build_array(jsonb_build_object('s','new','at',extract(epoch from now())*1000))));
+  perform erp_site_put(_company,'webcust',m,u || jsonb_build_object('orders',coalesce((u->>'orders')::int,0)+1,'address',_o->'address','lastOrder',extract(epoch from now())*1000));
+  update erp_docs set data=data||'{"converted":true}'::jsonb where company_id=_company and collection='webcart' and id=m;
+  st := erp_site_doc(_company,'webstat',td); st := erp_jinc(st,'orders',null,1); st := erp_jinc(st,'revenue',null,tot);
+  if g<>'' then st := erp_jinc(st,'go',g,1); st := erp_jinc(st,'gr',g,tot); end if;
+  for it in select * from jsonb_array_elements(items) loop st := erp_jinc(st,'bought',it->>'productId',(it->>'qty')::numeric); end loop;
+  perform erp_site_put(_company,'webstat',td,st);
+  return json_build_object('no',no,'total',tot,'sub',sub,'disc',disc,'firstDisc',fd,'shipFee',fee,'vat',vat,'pay',pay);
+end $$;
+create or replace function erp_site_track(_company uuid,_e jsonb) returns json language plpgsql security definer as $$
+declare st jsonb; td text := erp_site_today(); x text; n int := 0; g text := left(coalesce(_e->>'g',''),60);
+begin
+  if erp_site_ok(_company,null) is null then return json_build_object('ok',false); end if;
+  st := erp_site_doc(_company,'webstat',td);
+  if coalesce(_e->>'visit','')='true' then st := erp_jinc(st,'visits',null,1); if coalesce(_e->>'newVisitor','')='true' then st := erp_jinc(st,'uniq',null,1); end if;
+    if g<>'' then st := erp_jinc(st,'gv',g,1); end if; end if;
+  for x in select jsonb_array_elements_text(coalesce(_e->'impr','[]'::jsonb)) loop n:=n+1; exit when n>120; st := erp_jinc(st,'impr',x,1); end loop;
+  n := 0;
+  for x in select jsonb_array_elements_text(coalesce(_e->'view','[]'::jsonb)) loop n:=n+1; exit when n>20; st := erp_jinc(st,'views',x,1); perform erp_site_live(_company,left(x,80)); end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'cart','[]'::jsonb)) loop st := erp_jinc(st,'cart',x,1); if g<>'' then st := erp_jinc(st,'gc',g,1); end if; end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'fav','[]'::jsonb)) loop st := erp_jinc(st,'fav',left(x,80),1); end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'search','[]'::jsonb)) loop st := erp_jinc(st,'search',left(lower(x),40),1); if g<>'' then st := erp_jinc(st,'gs',g,1); end if; end loop;
+  for x in select jsonb_array_elements_text(coalesce(_e->'banner','[]'::jsonb)) loop st := erp_jinc(st,'banner',left(x,40),1); end loop;
+  if coalesce(_e->>'checkout','')='true' then st := erp_jinc(st,'checkouts',null,1); if g<>'' then st := erp_jinc(st,'gk',g,1); end if; end if;
+  perform erp_site_put(_company,'webstat',td,st);
+  return json_build_object('ok',true);
+end $$;
+revoke execute on function erp_site_sum(uuid,text,int) from public, anon, authenticated;
+revoke execute on function erp_site_live(uuid,text) from public, anon, authenticated;
+grant execute on function erp_site_get2(uuid,text) to anon, authenticated;
+grant execute on function erp_site_list(uuid,jsonb,text) to anon, authenticated;
+grant execute on function erp_site_reg(uuid,text,text,text,text,boolean,text) to anon, authenticated;
+grant execute on function erp_site_me(uuid,text) to anon, authenticated;
+grant execute on function erp_site_favset(uuid,text,jsonb) to anon, authenticated;
+grant execute on function erp_site_profile(uuid,text,jsonb) to anon, authenticated;
+grant execute on function erp_site_cancel(uuid,text,text) to anon, authenticated;
+grant execute on function erp_site_sub(uuid,text,text,text) to anon, authenticated;
+grant execute on function erp_site_inbox(uuid,text) to anon, authenticated;
+grant execute on function erp_site_order(uuid,text,jsonb) to anon, authenticated;
+grant execute on function erp_site_track(uuid,jsonb) to anon, authenticated;
+
+-- ===== website v4: faceted filters (brands, categories, materials, sizes, price range) =====
+create or replace function erp_site_get2(_company uuid,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; c erp_companies; td text := erp_site_today(); cv jsonb;
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null then return json_build_object('published',false); end if;
+  select * into c from erp_companies where id=_company;
+  cv := coalesce(erp_site_doc(_company,'kv','webcache')->'v','{}'::jsonb);
+  return json_build_object('published',true,'company',json_build_object('name',c.name,'logo',c.logo,'link',c.link),
+    'site',(w - 'coupons') || jsonb_build_object(
+       'banners',(select coalesce(jsonb_agg(b),'[]'::jsonb) from jsonb_array_elements(coalesce(w->'banners','[]'::jsonb)) b where coalesce(b->>'active','true')<>'false' and coalesce(b->>'from','')<=td and (coalesce(b->>'to','')='' or b->>'to'>=td)),
+       'offers',(select coalesce(jsonb_agg(o - 'ids'),'[]'::jsonb) from jsonb_array_elements(coalesce(w->'offers','[]'::jsonb)) o where coalesce(o->>'active','true')<>'false' and coalesce(o->>'from','')<=td and (coalesce(o->>'to','')='' or o->>'to'>=td)),
+       'hasCoupons',exists(select 1 from jsonb_array_elements(coalesce(w->'coupons','[]'::jsonb)) x where coalesce(x->>'active','true')<>'false')),
+    'tax',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='tax'),
+    'cur',(select data->'v' from erp_docs where company_id=_company and collection='kv' and id='currency'),
+    'cats',(select coalesce(json_agg(json_build_object('c',cat,'n',n)),'[]'::json) from (select d->>'category' cat,count(*) n from erp_site_items(_company,w) where coalesce(d->>'category','')<>'' group by 1) x),
+    'brands',(select coalesce(json_agg(json_build_object('b',br,'n',n) order by n desc),'[]'::json) from (select d->>'brand' br,count(*) n from erp_site_items(_company,w) where coalesce(d->>'brand','')<>'' group by 1) x),
+    'mats',(select coalesce(json_agg(json_build_object('m',mt,'n',n) order by n desc),'[]'::json) from (select d->>'material' mt,count(*) n from erp_site_items(_company,w) where coalesce(d->>'material','')<>'' group by 1) x),
+    'sizes',(select coalesce(json_agg(json_build_object('s',sz,'n',n) order by sz),'[]'::json) from (select sz,count(*) n from (select coalesce(nullif(i.d->>'size',''),nullif(cv->'size'->>i.id,''),nullif(i.d->>'unit','')) sz from erp_site_items(_company,w) i) y where sz is not null group by 1) x),
+    'prange',(select json_build_object('min',coalesce(min(price),0),'max',coalesce(max(price),0)) from erp_site_items(_company,w)),
+    'scnt',(select coalesce(jsonb_object_agg(k,jsonb_array_length(v)),'{}'::jsonb) from jsonb_each(case when jsonb_typeof(cv->'scat')='object' then cv->'scat' else '{}'::jsonb end) e(k,v) where jsonb_typeof(v)='array'),
+    'popular',(select coalesce(json_agg(k order by s desc),'[]'::json) from (select k,s from jsonb_each_text(erp_site_sum(_company,'search',7)) e(k,s) order by s::numeric desc limit 8) x),
+    'news',(select json_build_object('id',id,'title',data->>'title','text',data->>'text','link',data->>'link','img',data->>'img','at',data->'at') from erp_docs
+       where company_id=_company and collection='webcamp' and coalesce(data->>'site','')='true' and data->>'aud'='all' and coalesce((data->>'at')::numeric,0) > extract(epoch from now()-interval '14 days')*1000
+       order by (data->>'at')::numeric desc limit 1),
+    'branches',case when coalesce(w->>'showBranches','')='true' then (select coalesce(json_agg(json_build_object('name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city')),'[]'::json) from erp_docs where company_id=_company and collection='branch') else '[]'::json end);
+end $$;
+create or replace function erp_site_list(_company uuid,_p jsonb,_token text default null) returns json language plpgsql security definer stable as $$
+declare w jsonb; q text := nullif(erp_site_nz(_p->>'q'),''); rawq text := nullif(trim(coalesce(_p->>'q','')),''); lim int := least(coalesce(nullif(_p->>'lim','')::int,24),60); total int; rows json; ids text[];
+  cv jsonb; hb jsonb := '{}'::jsonb; hc jsonb := '{}'::jsonb; pr boolean; nowe numeric := extract(epoch from now()); srt text := coalesce(_p->>'sort','');
+begin
+  w := erp_site_ok(_company,_token);
+  if w is null or coalesce(w->>'showProducts','true')='false' then return json_build_object('total',0,'items','[]'::json); end if;
+  cv := coalesce(erp_site_doc(_company,'kv','webcache')->'v','{}'::jsonb);
+  pr := coalesce(w->'proof'->>'on','')='true';
+  if pr or srt='pop' then hb := erp_site_sum(_company,'bought',7); end if;
+  if pr then hc := erp_site_sum(_company,'cart',2); end if;
+  if _p ? 'ids' then ids := array(select jsonb_array_elements_text(_p->'ids')); end if;
+  if nullif(_p->>'offer','') is not null then
+    ids := array(select jsonb_array_elements_text(coalesce((select o->'ids' from jsonb_array_elements(coalesce(w->'offers','[]'::jsonb)) o where o->>'id'=_p->>'offer' limit 1),'[]'::jsonb)));
+  end if;
+  if nullif(_p->>'scat','') is not null then
+    ids := array(select jsonb_array_elements_text(case when jsonb_typeof(cv->'scat'->(_p->>'scat'))='array' then cv->'scat'->(_p->>'scat') else '[]'::jsonb end));
+  end if;
+  with f as (select * from erp_site_items(_company,w) i where (ids is null or i.id=any(ids))
+      and (q is null or erp_site_nz(i.d->>'name') like '%'||q||'%' or i.d->>'sku'=rawq or erp_site_nz(i.d->>'brand') like '%'||q||'%' or erp_site_nz(i.d->>'category') like '%'||q||'%' or erp_site_nz(i.d->>'nameEn') like '%'||q||'%')
+      and (coalesce(_p->>'cat','')='' or i.d->>'category'=_p->>'cat') and (coalesce(_p->>'brand','')='' or i.d->>'brand'=_p->>'brand')
+      and (coalesce(w->>'hideOut','')<>'true' or i.qty>0)
+      and (coalesce(_p->>'avail','')<>'true' or i.qty>0)
+      and i.price>=coalesce(nullif(_p->>'pmin','')::numeric,i.price)
+      and i.price<=coalesce(nullif(_p->>'pmax','')::numeric,i.price)
+      and (coalesce(_p->>'deals','')<>'true' or i.oldp is not null)
+      and (coalesce(jsonb_typeof(_p->'brands'),'')<>'array' or jsonb_array_length(_p->'brands')=0 or (_p->'brands') ? coalesce(i.d->>'brand',''))
+      and (coalesce(jsonb_typeof(_p->'cats'),'')<>'array' or jsonb_array_length(_p->'cats')=0 or (_p->'cats') ? coalesce(i.d->>'category',''))
+      and (coalesce(jsonb_typeof(_p->'mats'),'')<>'array' or jsonb_array_length(_p->'mats')=0 or (_p->'mats') ? coalesce(i.d->>'material',''))
+      and (coalesce(jsonb_typeof(_p->'sizes'),'')<>'array' or jsonb_array_length(_p->'sizes')=0 or (_p->'sizes') ? coalesce(nullif(i.d->>'size',''),nullif(cv->'size'->>i.id,''),nullif(i.d->>'unit',''),'')))
+  select count(*)::int,(select coalesce(json_agg(json_build_object('id',t.id,'name',t.d->>'name','nameEn',t.d->>'nameEn','price',t.price,'old',t.oldp,'offer',t.offer,'cat',t.d->>'category','brand',t.d->>'brand','unit',t.d->>'unit','mat',t.d->>'material','size',coalesce(nullif(t.d->>'size',''),nullif(cv->'size'->>t.id,'')),'sku',t.d->>'sku',
+        'img',coalesce(t.d->>'hasImg','')='true' or (t.d ? 'img'),'tx',coalesce(t.d->>'taxable','true')<>'false','q',case when coalesce(w->>'showQty','')='true' then least(t.qty,9999) else null end,
+        'av',t.qty>0,'low',t.qty>0 and t.qty<=coalesce(nullif(w->>'lowQty','')::numeric,3),'desc',t.d->>'webDesc',
+        'hb',case when pr then (hb->>t.id)::numeric end,'hc',case when pr then (hc->>t.id)::numeric end,
+        'hv',case when pr then (select count(*) from erp_docs l, jsonb_array_elements_text(coalesce(l.data->'t','[]'::jsonb)) x where l.company_id=_company and l.collection='weblive' and l.id=t.id and x::numeric>nowe-900) end)),'[]'::json)
+      from (select * from f
+        order by case when srt='pa' then f.price end asc, case when srt='pd' then f.price end desc, case when srt='new' then f.d->>'_c' end desc,
+          case when srt='pop' then coalesce((hb->>f.id)::numeric,0) end desc, case when srt='disc' then coalesce(f.oldp-f.price,0) end desc, (f.qty>0) desc, f.d->>'name'
+        offset coalesce(nullif(_p->>'off','')::int,0) limit lim) t)
+    into total, rows from f;
+  return json_build_object('total',total,'items',rows);
+end $$;
+
+-- ===== audit log (activity history) =====
+create or replace function erp_list_range(_token text,_collection text,_from text,_to text) returns json language plpgsql security definer stable as $$
+declare me erp_users;
+begin
+  me := erp_auth(_token);
+  return coalesce((select json_agg(json_build_object('id',id,'data',data) order by id)
+    from erp_docs where company_id=me.company_id and collection=_collection and id>=coalesce(_from,'') and id<coalesce(nullif(_to,''),'~')),'[]'::json);
+end $$;
+create or replace function erp_del_range(_token text,_collection text,_to text) returns int language plpgsql security definer as $$
+declare me erp_users; n int;
+begin
+  me := erp_auth(_token);
+  if me.role not in ('owner','manager') then raise exception 'FORBIDDEN'; end if;
+  if _collection<>'auditlog' or coalesce(_to,'')='' then raise exception 'FORBIDDEN'; end if;
+  delete from erp_docs where company_id=me.company_id and collection=_collection and id<_to;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+grant execute on function erp_list_range(text,text,text,text) to anon, authenticated;
+grant execute on function erp_del_range(text,text,text) to anon, authenticated;
