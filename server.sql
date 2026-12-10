@@ -1232,3 +1232,124 @@ begin
 end $$;
 grant execute on function erp_list_range(text,text,text,text) to anon, authenticated;
 grant execute on function erp_del_range(text,text,text) to anon, authenticated;
+
+-- ===== BK: trial period reset (owner only) + collection counts. Safe to re-run =====
+create or replace function erp_company_stats(_token text) returns json language plpgsql security definer stable as $$
+declare me erp_users;
+begin
+  me := erp_auth(_token);
+  if me.role not in ('owner','manager') then raise exception 'FORBIDDEN'; end if;
+  return (select coalesce(json_object_agg(collection,n),'{}'::json) from (select collection, count(*) n from erp_docs where company_id=me.company_id group by collection) x);
+end $$;
+
+create or replace function erp_company_reset(_token text,_keep_cols text[],_keep_kv text[],_keep_users boolean) returns json language plpgsql security definer as $$
+declare me erp_users; n int := 0; k int := 0; u int := 0;
+begin
+  me := erp_auth(_token);
+  if me.role <> 'owner' then raise exception 'FORBIDDEN'; end if;
+  delete from erp_docs d where d.company_id=me.company_id and d.collection<>'kv'
+    and not (d.collection = any(coalesce(_keep_cols,'{}'::text[])));
+  get diagnostics n = row_count;
+  delete from erp_docs d where d.company_id=me.company_id and d.collection='kv'
+    and d.id not like '\_\_%'
+    and not exists (select 1 from unnest(coalesce(_keep_kv,'{}'::text[])) p where d.id like p);
+  get diagnostics k = row_count;
+  if not coalesce(_keep_users,true) then
+    delete from erp_sessions s using erp_users x where s.user_id=x.id and x.company_id=me.company_id and x.role<>'owner';
+    delete from erp_users where company_id=me.company_id and role<>'owner';
+    get diagnostics u = row_count;
+  end if;
+  return json_build_object('ok',true,'docs',n,'kv',k,'users',u);
+end $$;
+grant execute on function erp_company_stats(text) to anon, authenticated;
+grant execute on function erp_company_reset(text,text[],text[],boolean) to anon, authenticated;
+
+-- ===== BK: supplier / customer portal (registration, requests, appointments, messages). Safe to re-run =====
+create or replace function erp_portal_party(_company uuid,_t text) returns jsonb language sql security definer stable as $$
+  select jsonb_build_object('id',id,'d',data) from erp_docs
+   where company_id=_company and collection='party' and length(coalesce(_t,''))>=16 and data->>'portalToken'=_t limit 1 $$;
+
+create or replace function erp_portal_cfg(_company uuid) returns jsonb language sql security definer stable as $$
+  select coalesce((select data->'v' from erp_docs where company_id=_company and collection='kv' and id='vportal'),'{}'::jsonb) $$;
+
+create or replace function erp_portal(_company uuid,_op text,_t text default null,_d jsonb default '{}'::jsonb) returns json language plpgsql security definer as $$
+declare cfg jsonb; p jsonb; pid text; nid text; cnt int; x jsonb; ms bigint; dd text; tt text; cap int;
+begin
+  if _company is null then raise exception 'NOT_FOUND'; end if;
+  cfg := erp_portal_cfg(_company);
+  p := erp_portal_party(_company,_t);
+  pid := p->>'id';
+  ms := (extract(epoch from now())*1000)::bigint;
+  _d := coalesce(_d,'{}'::jsonb);
+  if _op='cfg' then
+    return json_build_object('cfg',cfg,'co',(select json_build_object('name',name,'logo',logo) from erp_companies where id=_company),
+      'party',case when p is null then null else jsonb_build_object('id',pid,'name',p->'d'->>'name','type',p->'d'->>'type','mobile',p->'d'->>'mobile','email',p->'d'->>'email','vat',p->'d'->>'vat','cr',p->'d'->>'cr','address',p->'d'->>'address','city',p->'d'->>'city') end);
+  elsif _op='apply' then
+    if coalesce(cfg->>'applyOn','false')<>'true' then raise exception 'PORTAL_OFF'; end if;
+    if length(_d::text)>8000000 then raise exception 'TOO_BIG'; end if;
+    if coalesce(_d->>'name','')='' or coalesce(_d->>'mobile','')='' then raise exception 'MISSING'; end if;
+    select count(*) into cnt from erp_docs where company_id=_company and collection='vapply' and data->>'mobile'=_d->>'mobile' and updated_at>now()-interval '1 day';
+    if cnt>=5 then raise exception 'RATE_LIMIT'; end if;
+    nid := upper(encode(gen_random_bytes(4),'hex'));
+    insert into erp_docs(company_id,collection,id,data,updated_at) values(_company,'vapply',nid,
+      (_d - 'status' - 'reply' - 'partyId' - 'portalToken' - 'code') || jsonb_build_object('status','new','at',ms,'code',nid),now());
+    return json_build_object('ok',true,'code',nid);
+  elsif _op='apply_status' then
+    select data into x from erp_docs where company_id=_company and collection='vapply' and id=upper(coalesce(_d->>'code','')) and data->>'mobile'=coalesce(_d->>'mobile','');
+    if x is null then raise exception 'NOT_FOUND'; end if;
+    return json_build_object('status',x->>'status','reply',x->>'reply','name',x->>'name','at',x->'at','replyAt',x->'replyAt','portal',case when x->>'status'='approved' then x->>'portalToken' else null end);
+  elsif _op='busy' then
+    return (select coalesce(json_agg(json_build_object('date',data->>'date','time',data->>'time','dur',data->'dur')),'[]'::json) from erp_docs
+      where company_id=_company and collection='vappt' and coalesce(data->>'status','') in ('pending','approved') and coalesce(data->>'date','')>=to_char(now() at time zone 'Asia/Riyadh','YYYY-MM-DD'));
+  end if;
+  -- everything below needs a valid party token
+  if p is null then raise exception 'PORTAL_AUTH'; end if;
+  if _op='my' then
+    return json_build_object(
+      'appts',(select coalesce(json_agg(data||jsonb_build_object('_id',id) order by data->>'date' desc,data->>'time' desc),'[]'::json) from erp_docs where company_id=_company and collection='vappt' and data->>'partyId'=pid),
+      'reqs',(select coalesce(json_agg(data||jsonb_build_object('_id',id) order by updated_at desc),'[]'::json) from erp_docs where company_id=_company and collection='vreq' and data->>'partyId'=pid and coalesce(data->>'sent','false')='true'),
+      'msgs',(select coalesce(json_agg(m order by (m->>'at')::bigint),'[]'::json) from (select data||jsonb_build_object('_id',id) m from erp_docs where company_id=_company and collection='pmsg' and data->>'partyId'=pid order by updated_at desc limit 300) z));
+  elsif _op='msg' then
+    if length(_d::text)>3000000 then raise exception 'TOO_BIG'; end if;
+    if coalesce(_d->>'text','')='' and _d->'att' is null then raise exception 'MISSING'; end if;
+    nid := encode(gen_random_bytes(8),'hex');
+    insert into erp_docs(company_id,collection,id,data,updated_at) values(_company,'pmsg',nid,
+      jsonb_build_object('partyId',pid,'partyName',p->'d'->>'name','ptype',p->'d'->>'type','from','party','text',left(coalesce(_d->>'text',''),4000),'att',_d->'att','at',ms,'read',false),now());
+    return json_build_object('ok',true,'id',nid);
+  elsif _op='seen' then
+    update erp_docs set data=data||jsonb_build_object('pread',true) where company_id=_company and collection='pmsg' and data->>'partyId'=pid and data->>'from'='staff';
+    return json_build_object('ok',true);
+  elsif _op='req_reply' then
+    select data into x from erp_docs where company_id=_company and collection='vreq' and id=_d->>'id' and data->>'partyId'=pid;
+    if x is null then raise exception 'NOT_FOUND'; end if;
+    if coalesce(x->>'status','') in ('closed','cancelled') then raise exception 'CLOSED'; end if;
+    update erp_docs set data=data||jsonb_build_object('status',case when _d->>'decision' in ('accepted','rejected','partial','replied') then _d->>'decision' else 'replied' end,
+      'response',left(coalesce(_d->>'response',''),4000),'lineDec',coalesce(_d->'lines','[]'::jsonb),'pickupDate',_d->>'pickupDate','respAt',ms,'respAtt',_d->'att'),updated_at=now()
+      where company_id=_company and collection='vreq' and id=_d->>'id';
+    return json_build_object('ok',true);
+  elsif _op='book' then
+    if coalesce(cfg#>>'{appt,on}','false')<>'true' then raise exception 'APPT_OFF'; end if;
+    dd := coalesce(_d->>'date',''); tt := coalesce(_d->>'time','');
+    if dd<to_char(now() at time zone 'Asia/Riyadh','YYYY-MM-DD') or tt='' then raise exception 'BAD_SLOT'; end if;
+    cap := greatest(1,coalesce((cfg#>>'{appt,cap}')::int,1));
+    select count(*) into cnt from erp_docs where company_id=_company and collection='vappt' and data->>'date'=dd and data->>'time'=tt and coalesce(data->>'status','') in ('pending','approved');
+    if cnt>=cap then raise exception 'SLOT_BUSY'; end if;
+    select count(*) into cnt from erp_docs where company_id=_company and collection='vappt' and data->>'partyId'=pid and coalesce(data->>'status','')='pending';
+    if cnt>=5 then raise exception 'RATE_LIMIT'; end if;
+    nid := encode(gen_random_bytes(8),'hex');
+    insert into erp_docs(company_id,collection,id,data,updated_at) values(_company,'vappt',nid,
+      jsonb_build_object('partyId',pid,'partyName',p->'d'->>'name','ptype',p->'d'->>'type','date',dd,'time',tt,'dur',coalesce((cfg#>>'{appt,slot}')::int,30),'purpose',left(coalesce(_d->>'purpose',''),500),'note',left(coalesce(_d->>'note',''),1000),'officer',coalesce(_d->>'officer',''),'status','pending','by','party','at',ms),now());
+    return json_build_object('ok',true,'id',nid);
+  elsif _op='appt_cancel' then
+    update erp_docs set data=data||jsonb_build_object('status','cancelled','cancelBy','party','cancelAt',ms),updated_at=now()
+      where company_id=_company and collection='vappt' and id=_d->>'id' and data->>'partyId'=pid and coalesce(data->>'status','') in ('pending','approved');
+    return json_build_object('ok',true);
+  elsif _op='profile' then
+    update erp_docs set data=data||jsonb_build_object('portalUpd',jsonb_build_object('at',ms,'d',_d)),updated_at=now() where company_id=_company and collection='party' and id=pid;
+    return json_build_object('ok',true);
+  end if;
+  raise exception 'BAD_OP';
+end $$;
+grant execute on function erp_portal(uuid,text,text,jsonb) to anon, authenticated;
+revoke execute on function erp_portal_party(uuid,text) from public, anon, authenticated;
+revoke execute on function erp_portal_cfg(uuid) from public, anon, authenticated;
