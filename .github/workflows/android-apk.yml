@@ -1,0 +1,192 @@
+name: Android APK
+# يبني 3 تطبيقات أندرويد (الاستلام والجرد / طباعة الاستيكرات / مهامي والتواصل) وينشرها في Releases باسم android-latest
+on:
+  workflow_dispatch:
+    inputs:
+      company:
+        description: 'رمز الشركة (اختياري — يُدمج في التطبيق فلا يُطلب عند أول فتح)'
+        required: false
+        default: ''
+  push:
+    branches: [main, master]
+    paths: ['.github/workflows/android-apk.yml']
+permissions:
+  contents: write
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Signing key (created once, kept as a release asset)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p .apk
+          if ! gh release download android-key -p sho3eb.keystore -D .apk 2>/dev/null; then
+            keytool -genkeypair -keystore .apk/sho3eb.keystore -alias sho3eb -keyalg RSA -keysize 2048 -validity 20000 -storepass sho3eb-erp -keypass sho3eb-erp -dname "CN=Sho3eb ERP, O=Sho3eb, C=SA"
+            gh release view android-key >/dev/null 2>&1 || gh release create android-key --prerelease --title "APK signing key (do not delete)" --notes "مفتاح توقيع تطبيقات أندرويد — لا تحذفه حتى تعمل التحديثات على الأجهزة المثبّتة."
+            gh release upload android-key .apk/sho3eb.keystore --clobber
+          fi
+      - name: Generate Android project
+        env:
+          COMPANY: ${{ github.event.inputs.company }}
+        run: |
+          set -e
+          OWNER="${GITHUB_REPOSITORY%%/*}"; REPO="${GITHUB_REPOSITORY##*/}"
+          OWNER_L=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]'); REPO_L=$(echo "$REPO" | tr '[:upper:]' '[:lower:]')
+          if [ "$REPO_L" = "$OWNER_L.github.io" ]; then BASE="https://$OWNER_L.github.io/"; else BASE="https://$OWNER_L.github.io/$REPO/"; fi
+          if [ -f CNAME ]; then BASE="https://$(head -1 CNAME | tr -d '\r\n ')/"; fi
+          C=""; if [ -n "$COMPANY" ]; then C="&c=$COMPANY"; fi
+          echo "BASE=$BASE" >> $GITHUB_ENV; echo "CPARAM=$C" >> $GITHUB_ENV
+          HOST=$(echo "$BASE" | sed -E 's#https?://([^/]+)/.*#\1#')
+          P=apk; J=$P/app/src/main/java/com/sho3eb/erp; R=$P/app/src/main/res
+          mkdir -p $J $R/values $R/drawable $R/mipmap-anydpi-v26
+          cp .apk/sho3eb.keystore $P/sho3eb.keystore
+          cat > $P/settings.gradle <<'G'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'sho3eb'
+          include ':app'
+          G
+          cat > $P/build.gradle <<'G'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          G
+          printf 'org.gradle.jvmargs=-Xmx3g\nandroid.useAndroidX=false\n' > $P/gradle.properties
+          cat > $P/app/build.gradle <<'G'
+          plugins { id 'com.android.application' }
+          def base = System.getenv('BASE') ?: 'https://example.github.io/'
+          def cp = System.getenv('CPARAM') ?: ''
+          def vc = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+          android {
+            namespace 'com.sho3eb.erp'
+            compileSdk 34
+            defaultConfig { applicationId 'com.sho3eb.erp'; minSdk 26; targetSdk 34; versionCode vc; versionName "1.0.$vc"; buildConfigField 'String', 'HOST', "\"${new URI(base).host}\"" }
+            buildFeatures { buildConfig true }
+            signingConfigs { rel { storeFile file('../sho3eb.keystore'); storePassword 'sho3eb-erp'; keyAlias 'sho3eb'; keyPassword 'sho3eb-erp' } }
+            flavorDimensions 'app'
+            productFlavors {
+              recv { dimension 'app'; applicationIdSuffix '.recv'; resValue 'string', 'app_name', 'الاستلام والجرد'; resValue 'color', 'ic_bg', '#0f766e'; buildConfigField 'String', 'START_URL', "\"${base}?app=recv${cp}\"" }
+              labels { dimension 'app'; applicationIdSuffix '.labels'; resValue 'string', 'app_name', 'طباعة الاستيكرات'; resValue 'color', 'ic_bg', '#7c3aed'; buildConfigField 'String', 'START_URL', "\"${base}?app=labels${cp}\"" }
+              me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'START_URL', "\"${base}?app=me${cp}\"" }
+            }
+            buildTypes { release { signingConfig signingConfigs.rel; minifyEnabled false } }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+            lint { checkReleaseBuilds false; abortOnError false }
+          }
+          G
+          cat > $P/app/src/main/AndroidManifest.xml <<'G'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.VIBRATE"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.BLUETOOTH"/>
+            <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+            <uses-feature android:name="android.hardware.camera" android:required="false"/>
+            <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode" android:windowSoftInputMode="adjustResize">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          G
+          cat > $R/drawable/ic_fg.xml <<'G'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF" android:pathData="M34,38h40a4,4 0,0 1,4 4v28a4,4 0,0 1,-4 4H34a4,4 0,0 1,-4 -4V42a4,4 0,0 1,4 -4z M38,46v20h3V46z M45,46v20h2V46z M51,46v20h4V46z M59,46v20h2V46z M65,46v20h4V46z" android:fillType="evenOdd"/>
+          </vector>
+          G
+          cat > $R/drawable/ic_bgd.xml <<'G'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="@color/ic_bg"/></shape>
+          G
+          cat > $R/mipmap-anydpi-v26/ic_launcher.xml <<'G'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fg"/></adaptive-icon>
+          G
+          cat > $J/MainActivity.java <<'G'
+          package com.sho3eb.erp;
+          import android.app.*; import android.os.*; import android.webkit.*; import android.content.*; import android.net.Uri; import android.graphics.Color; import android.view.*;
+          public class MainActivity extends Activity {
+            WebView w; ValueCallback<Uri[]> fileCb; static final int FC = 7;
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().setStatusBarColor(Color.parseColor("#0f172a"));
+              w = new WebView(this); setContentView(w);
+              WebSettings s = w.getSettings();
+              s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
+              s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true); s.setUserAgentString(s.getUserAgentString() + " Sho3ebApp/" + BuildConfig.VERSION_NAME);
+              CookieManager.getInstance().setAcceptCookie(true);
+              w.addJavascriptInterface(new Bridge(this), "Android");
+              w.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  Uri u = r.getUrl(); String h = u.getHost();
+                  if (h != null && (h.equalsIgnoreCase(BuildConfig.HOST) || h.endsWith("supabase.co"))) return false;
+                  try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {}
+                  return true;
+                }
+              });
+              w.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(final PermissionRequest r) { runOnUiThread(new Runnable() { public void run() { r.grant(r.getResources()); } }); }
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (fileCb != null) fileCb.onReceiveValue(null); fileCb = cb;
+                  try { startActivityForResult(p.createIntent(), FC); } catch (Exception e) { fileCb = null; return false; }
+                  return true;
+                }
+              });
+              w.setDownloadListener(new DownloadListener() { public void onDownloadStart(String url, String ua, String cd, String mt, long len) { if (url.startsWith("http")) try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception e) {} } });
+              if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.CAMERA", "android.permission.POST_NOTIFICATIONS"}, 2);
+              else requestPermissions(new String[]{"android.permission.CAMERA"}, 2);
+              NotificationChannel ch = new NotificationChannel("erp", "الرسائل والمهام", NotificationManager.IMPORTANCE_HIGH);
+              ch.enableVibration(true); ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(ch);
+              if (b != null) w.restoreState(b); else w.loadUrl(BuildConfig.START_URL);
+            }
+            @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); w.saveState(o); }
+            @Override protected void onActivityResult(int rq, int rc, Intent d) {
+              if (rq == FC && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(rc, d)); fileCb = null; }
+              else super.onActivityResult(rq, rc, d);
+            }
+            @Override public void onBackPressed() { if (w.canGoBack()) w.goBack(); else moveTaskToBack(true); }
+            public static class Bridge {
+              final Activity a; int n = 100;
+              Bridge(Activity a) { this.a = a; }
+              @JavascriptInterface public void notify(String title, String body, String tag) {
+                NotificationManager nm = (NotificationManager) a.getSystemService(Context.NOTIFICATION_SERVICE);
+                Intent it = new Intent(a, MainActivity.class); it.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent pi = PendingIntent.getActivity(a, 0, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                Notification.Builder nb = new Notification.Builder(a, "erp").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(body)
+                  .setStyle(new Notification.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(pi);
+                nm.notify(tag == null || tag.isEmpty() ? n++ : tag.hashCode(), nb.build());
+              }
+              @JavascriptInterface public void vibrate(int ms) { Vibrator v = (Vibrator) a.getSystemService(Context.VIBRATOR_SERVICE); if (v != null) v.vibrate(VibrationEffect.createOneShot(Math.max(20, ms), VibrationEffect.DEFAULT_AMPLITUDE)); }
+              @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
+            }
+          }
+          G
+          # إزالة إزاحة الأسطر الناتجة عن تنسيق YAML
+          find $P -type f \( -name '*.gradle' -o -name '*.xml' -o -name '*.java' \) -exec sed -i 's/^          //' {} +
+      - name: Build APKs
+        run: |
+          cd apk
+          gradle assembleRelease --no-daemon -q
+          mkdir -p ../dist
+          for f in recv labels me; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
+          ls -la ../dist
+      - name: Publish release (android-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --title "تطبيقات أندرويد — Sho3eb ERP" --notes "تُحدَّث تلقائيًا. ثبّت الملف المناسب: الاستلام والجرد / طباعة الاستيكرات / مهامي والتواصل."
+          gh release upload android-latest dist/*.apk --clobber
+          gh release edit android-latest --notes "آخر تحديث: $(date -u +'%Y-%m-%d %H:%M') UTC — البناء رقم ${GITHUB_RUN_NUMBER} — العنوان: ${BASE}"
