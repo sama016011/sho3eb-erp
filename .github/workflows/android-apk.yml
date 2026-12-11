@@ -110,6 +110,8 @@ jobs:
             <uses-permission android:name="android.permission.INTERNET"/>
             <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
             <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
             <uses-permission android:name="android.permission.VIBRATE"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -122,6 +124,8 @@ jobs:
             <uses-permission android:name="android.permission.BLUETOOTH"/>
             <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
             <uses-feature android:name="android.hardware.camera" android:required="false"/>
+            <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+            <queries><intent><action android:name="android.speech.RecognitionService"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
             <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:requestLegacyExternalStorage="true">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode|smallestScreenSize|density" android:windowSoftInputMode="adjustResize">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -214,6 +218,8 @@ jobs:
           import android.print.PrintManager;
           import android.provider.MediaStore;
           import android.provider.Settings;
+          import android.speech.tts.TextToSpeech;
+          import java.util.Locale;
           import android.util.Base64;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
@@ -272,6 +278,24 @@ jobs:
               try { start(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + app().getPackageName()))); }
               catch (Throwable e) { start(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
             }
+
+            // ---------- الصوت: تحويل الكلام إلى نص + القراءة الصوتية ----------
+            private static TextToSpeech tts; private static boolean ttsReady;
+            @JavascriptInterface public boolean listen(final String lang) {
+              final Activity a = act();
+              if (!(a instanceof MainActivity)) return false;
+              a.runOnUiThread(() -> ((MainActivity) a).listen(lang));
+              return true;
+            }
+            @JavascriptInterface public void speak(final String text, final String lang) {
+              final Context c = app();
+              new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                Runnable go = () -> { try { tts.setLanguage(Locale.forLanguageTag(lang == null || lang.isEmpty() ? "ar-SA" : lang)); tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "erp"); } catch (Throwable ignored) {} };
+                if (tts != null && ttsReady) { go.run(); return; }
+                tts = new TextToSpeech(c, st -> { ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) go.run(); });
+              });
+            }
+            @JavascriptInterface public void speakStop() { try { if (tts != null) tts.stop(); } catch (Throwable ignored) {} }
 
             // ---------- الملفات ----------
             private static String clean(String n) {
@@ -644,6 +668,7 @@ jobs:
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
+          import android.speech.RecognizerIntent;
           import android.webkit.CookieManager;
           import android.webkit.PermissionRequest;
           import android.webkit.ValueCallback;
@@ -661,7 +686,7 @@ jobs:
             private WebView w;
             private ValueCallback<Uri[]> fileCb;
             private String pendingTag = "";
-            private static final int FC = 7;
+            private static final int FC = 7, VR = 8;
 
             @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
             @Override protected void onCreate(Bundle b) {
@@ -711,6 +736,7 @@ jobs:
               perms.add("android.permission.CAMERA");
               if (Build.VERSION.SDK_INT >= 33) perms.add("android.permission.POST_NOTIFICATIONS");
               if (Build.VERSION.SDK_INT < 29) perms.add("android.permission.WRITE_EXTERNAL_STORAGE");
+              perms.add("android.permission.RECORD_AUDIO");
               requestPermissions(perms.toArray(new String[0]), 2);
               pendingTag = tagOf(getIntent());
               w.loadUrl(Co.startUrl(this, 0));
@@ -726,7 +752,21 @@ jobs:
 
             @Override protected void onResume() { super.onResume(); if (w != null) w.evaluateJavascript("window.appResume&&appResume()", null); }
 
+            void listen(String lang) {
+              Intent it = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang == null || lang.isEmpty() ? "ar-SA" : lang)
+                  .putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدّث الآن…");
+              try { startActivityForResult(it, VR); }
+              catch (Exception e) { w.evaluateJavascript("window.toast&&toast('التعرف على الصوت غير متاح — ثبّت تطبيق Google')", null); }
+            }
+
             @Override protected void onActivityResult(int rq, int rc, Intent d) {
+              if (rq == VR) {
+                java.util.ArrayList<String> r = d == null ? null : d.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (rc == RESULT_OK && r != null && !r.isEmpty()) w.evaluateJavascript("window.aiVoiceResult&&aiVoiceResult(" + JSONObject.quote(r.get(0)) + ")", null);
+                return;
+              }
               if (rq == FC && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(rc, d)); fileCb = null; }
               else super.onActivityResult(rq, rc, d);
             }
