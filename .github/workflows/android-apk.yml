@@ -1,5 +1,5 @@
 name: Android APK
-# يبني تطبيقات أندرويد (الاستلام والجرد / الاستيكرات / مهامي والتواصل / البرنامج الكامل)
+# يبني تطبيقات أندرويد (المندوب / الاستلام والجرد / الاستيكرات / مهامي والتواصل / البرنامج الكامل)
 # وينشرها في Releases وفي مجلد apk/ بالموقع ليُضمَّن رمز الشركة عند التنزيل تلقائيًا
 on:
   workflow_dispatch:
@@ -93,6 +93,7 @@ jobs:
             signingConfigs { rel { storeFile file('../sho3eb.keystore'); storePassword 'sho3eb-erp'; keyAlias 'sho3eb'; keyPassword 'sho3eb-erp' } }
             flavorDimensions 'app'
             productFlavors {
+              rep { dimension 'app'; applicationIdSuffix '.rep'; resValue 'string', 'app_name', 'المندوب'; resValue 'color', 'ic_bg', '#ea580c'; buildConfigField 'String', 'APP', '"rep"'; buildConfigField 'String', 'COLOR', '"#ea580c"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
               recv { dimension 'app'; applicationIdSuffix '.recv'; resValue 'string', 'app_name', 'الاستلام والجرد'; resValue 'color', 'ic_bg', '#0f766e'; buildConfigField 'String', 'APP', '"recv"'; buildConfigField 'String', 'COLOR', '"#0f766e"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               labels { dimension 'app'; applicationIdSuffix '.labels'; resValue 'string', 'app_name', 'طباعة الاستيكرات'; resValue 'color', 'ic_bg', '#7c3aed'; buildConfigField 'String', 'APP', '"labels"'; buildConfigField 'String', 'COLOR', '"#7c3aed"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'APP', '"me"'; buildConfigField 'String', 'COLOR', '"#1d4ed8"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
@@ -111,6 +112,8 @@ jobs:
             <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
             <uses-permission android:name="android.permission.CAMERA"/>
             <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
             <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
             <uses-permission android:name="android.permission.VIBRATE"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -125,6 +128,7 @@ jobs:
             <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
             <uses-feature android:name="android.hardware.camera" android:required="false"/>
             <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+            <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
             <queries><intent><action android:name="android.speech.RecognitionService"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
             <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:requestLegacyExternalStorage="true">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode|smallestScreenSize|density" android:windowSoftInputMode="adjustResize">
@@ -670,6 +674,7 @@ jobs:
           import android.os.Bundle;
           import android.speech.RecognizerIntent;
           import android.webkit.CookieManager;
+          import android.webkit.GeolocationPermissions;
           import android.webkit.PermissionRequest;
           import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
@@ -697,7 +702,7 @@ jobs:
               setContentView(w);
               WebSettings s = w.getSettings();
               s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
-              s.setMediaPlaybackRequiresUserGesture(false); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
+              s.setMediaPlaybackRequiresUserGesture(false); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true); s.setGeolocationEnabled(true);
               s.setUserAgentString(s.getUserAgentString() + " Sho3ebApp/" + BuildConfig.VERSION_NAME);
               CookieManager.getInstance().setAcceptCookie(true);
               w.addJavascriptInterface(new Bridge(this, null), "Android");
@@ -722,6 +727,7 @@ jobs:
               });
               w.setWebChromeClient(new WebChromeClient() {
                 @Override public void onPermissionRequest(final PermissionRequest r) { runOnUiThread(() -> r.grant(r.getResources())); }
+                @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) { cb.invoke(origin, true, false); }
                 @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                   if (fileCb != null) fileCb.onReceiveValue(null);
                   fileCb = cb;
@@ -737,6 +743,7 @@ jobs:
               if (Build.VERSION.SDK_INT >= 33) perms.add("android.permission.POST_NOTIFICATIONS");
               if (Build.VERSION.SDK_INT < 29) perms.add("android.permission.WRITE_EXTERNAL_STORAGE");
               perms.add("android.permission.RECORD_AUDIO");
+              if (BuildConfig.APP.equals("rep") || BuildConfig.APP.isEmpty()) { perms.add("android.permission.ACCESS_FINE_LOCATION"); perms.add("android.permission.ACCESS_COARSE_LOCATION"); }
               requestPermissions(perms.toArray(new String[0]), 2);
               pendingTag = tagOf(getIntent());
               w.loadUrl(Co.startUrl(this, 0));
@@ -883,7 +890,7 @@ jobs:
           cd _android
           gradle assembleRelease --no-daemon --console=plain --warning-mode=none
           mkdir -p ../dist
-          for f in recv labels me erp; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
+          for f in rep recv labels me erp; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
           ls -la ../dist
       - name: Publish release (android-latest)
         env:
