@@ -1,10 +1,11 @@
 name: Android APK
-# يبني 3 تطبيقات أندرويد (الاستلام والجرد / طباعة الاستيكرات / مهامي والتواصل) وينشرها في Releases باسم android-latest
+# يبني تطبيقات أندرويد (الاستلام والجرد / الاستيكرات / مهامي والتواصل / البرنامج الكامل)
+# وينشرها في Releases وفي مجلد apk/ بالموقع ليُضمَّن رمز الشركة عند التنزيل تلقائيًا
 on:
   workflow_dispatch:
     inputs:
       company:
-        description: 'رمز الشركة (اختياري — يُدمج في التطبيق فلا يُطلب عند أول فتح)'
+        description: 'رمز شركة افتراضي (اختياري — التنزيل من إعدادات الشركة يضمّن الرمز تلقائيًا)'
         required: false
         default: ''
   push:
@@ -32,60 +33,78 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          mkdir -p .apk
-          if ! gh release download android-key -p sho3eb.keystore -D .apk 2>/dev/null; then
-            keytool -genkeypair -keystore .apk/sho3eb.keystore -alias sho3eb -keyalg RSA -keysize 2048 -validity 20000 -storepass sho3eb-erp -keypass sho3eb-erp -dname "CN=Sho3eb ERP, O=Sho3eb, C=SA"
+          mkdir -p .keys
+          if ! gh release download android-key -p sho3eb.keystore -D .keys 2>/dev/null; then
+            keytool -genkeypair -keystore .keys/sho3eb.keystore -alias sho3eb -keyalg RSA -keysize 2048 -validity 20000 -storepass sho3eb-erp -keypass sho3eb-erp -dname "CN=Sho3eb ERP, O=Sho3eb, C=SA"
             gh release view android-key >/dev/null 2>&1 || gh release create android-key --prerelease --title "APK signing key (do not delete)" --notes "مفتاح توقيع تطبيقات أندرويد — لا تحذفه حتى تعمل التحديثات على الأجهزة المثبّتة."
-            gh release upload android-key .apk/sho3eb.keystore --clobber
+            gh release upload android-key .keys/sho3eb.keystore --clobber
           fi
       - name: Generate Android project
         env:
-          COMPANY: ${{ github.event.inputs.company }}
+          COMPANY_IN: ${{ github.event.inputs.company }}
         run: |
           set -e
           OWNER="${GITHUB_REPOSITORY%%/*}"; REPO="${GITHUB_REPOSITORY##*/}"
           OWNER_L=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]'); REPO_L=$(echo "$REPO" | tr '[:upper:]' '[:lower:]')
           if [ "$REPO_L" = "$OWNER_L.github.io" ]; then BASE="https://$OWNER_L.github.io/"; else BASE="https://$OWNER_L.github.io/$REPO/"; fi
           if [ -f CNAME ]; then BASE="https://$(head -1 CNAME | tr -d '\r\n ')/"; fi
-          C=""; if [ -n "$COMPANY" ]; then C="&c=$COMPANY"; fi
-          echo "BASE=$BASE" >> $GITHUB_ENV; echo "CPARAM=$C" >> $GITHUB_ENV
-          HOST=$(echo "$BASE" | sed -E 's#https?://([^/]+)/.*#\1#')
-          P=apk; J=$P/app/src/main/java/com/sho3eb/erp; R=$P/app/src/main/res
-          mkdir -p $J $R/values $R/drawable $R/mipmap-anydpi-v26
-          cp .apk/sho3eb.keystore $P/sho3eb.keystore
-          cat > $P/settings.gradle <<'G'
+          COMPANY=$(printf '%s' "$COMPANY_IN" | tr -cd 'A-Za-z0-9_.-')
+          echo "BASE=$BASE" >> $GITHUB_ENV; echo "COMPANY=$COMPANY" >> $GITHUB_ENV
+          P=_android
+          rm -rf $P; mkdir -p $P
+          cp .keys/sho3eb.keystore $P/sho3eb.keystore
+          mkdir -p "$P/."
+          cat > "$P/settings.gradle" <<'SRC_EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           rootProject.name = 'sho3eb'
           include ':app'
-          G
-          cat > $P/build.gradle <<'G'
+          SRC_EOF
+          mkdir -p "$P/."
+          cat > "$P/build.gradle" <<'SRC_EOF'
           plugins { id 'com.android.application' version '8.5.2' apply false }
-          G
-          printf 'org.gradle.jvmargs=-Xmx3g\nandroid.useAndroidX=false\n' > $P/gradle.properties
-          cat > $P/app/build.gradle <<'G'
+          SRC_EOF
+          mkdir -p "$P/."
+          cat > "$P/gradle.properties" <<'SRC_EOF'
+          org.gradle.jvmargs=-Xmx3g
+          android.useAndroidX=false
+          SRC_EOF
+          mkdir -p "$P/app"
+          cat > "$P/app/build.gradle" <<'SRC_EOF'
           plugins { id 'com.android.application' }
           def base = System.getenv('BASE') ?: 'https://example.github.io/'
-          def cp = System.getenv('CPARAM') ?: ''
+          def code = System.getenv('COMPANY') ?: ''
           def vc = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+          def host = new URI(base).host
           android {
             namespace 'com.sho3eb.erp'
             compileSdk 34
-            defaultConfig { applicationId 'com.sho3eb.erp'; minSdk 26; targetSdk 34; versionCode vc; versionName "1.0.$vc"; buildConfigField 'String', 'HOST', "\"${new URI(base).host}\"" }
+            defaultConfig {
+              applicationId 'com.sho3eb.erp'
+              minSdk 26
+              targetSdk 34
+              versionCode vc
+              versionName "2.0." + vc
+              buildConfigField 'String', 'BASE', '"' + base + '"'
+              buildConfigField 'String', 'HOST', '"' + host + '"'
+              buildConfigField 'String', 'CODE', '"' + code + '"'
+            }
             buildFeatures { buildConfig true }
             signingConfigs { rel { storeFile file('../sho3eb.keystore'); storePassword 'sho3eb-erp'; keyAlias 'sho3eb'; keyPassword 'sho3eb-erp' } }
             flavorDimensions 'app'
             productFlavors {
-              recv { dimension 'app'; applicationIdSuffix '.recv'; resValue 'string', 'app_name', 'الاستلام والجرد'; resValue 'color', 'ic_bg', '#0f766e'; buildConfigField 'String', 'START_URL', "\"${base}?app=recv${cp}\"" }
-              labels { dimension 'app'; applicationIdSuffix '.labels'; resValue 'string', 'app_name', 'طباعة الاستيكرات'; resValue 'color', 'ic_bg', '#7c3aed'; buildConfigField 'String', 'START_URL', "\"${base}?app=labels${cp}\"" }
-              me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'START_URL', "\"${base}?app=me${cp}\"" }
+              recv { dimension 'app'; applicationIdSuffix '.recv'; resValue 'string', 'app_name', 'الاستلام والجرد'; resValue 'color', 'ic_bg', '#0f766e'; buildConfigField 'String', 'APP', '"recv"'; buildConfigField 'String', 'COLOR', '"#0f766e"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
+              labels { dimension 'app'; applicationIdSuffix '.labels'; resValue 'string', 'app_name', 'طباعة الاستيكرات'; resValue 'color', 'ic_bg', '#7c3aed'; buildConfigField 'String', 'APP', '"labels"'; buildConfigField 'String', 'COLOR', '"#7c3aed"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
+              me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'APP', '"me"'; buildConfigField 'String', 'COLOR', '"#1d4ed8"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
+              erp { dimension 'app'; applicationIdSuffix '.erp'; resValue 'string', 'app_name', 'Sho3eb ERP'; resValue 'color', 'ic_bg', '#0f172a'; buildConfigField 'String', 'APP', '""'; buildConfigField 'String', 'COLOR', '"#0f172a"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
             }
             buildTypes { release { signingConfig signingConfigs.rel; minifyEnabled false } }
             compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
             lint { checkReleaseBuilds false; abortOnError false }
           }
-          G
-          cat > $P/app/src/main/AndroidManifest.xml <<'G'
+          SRC_EOF
+          mkdir -p "$P/app/src/main"
+          cat > "$P/app/src/main/AndroidManifest.xml" <<'SRC_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
@@ -93,100 +112,755 @@ jobs:
             <uses-permission android:name="android.permission.CAMERA"/>
             <uses-permission android:name="android.permission.VIBRATE"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.WAKE_LOCK"/>
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+            <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+            <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
             <uses-permission android:name="android.permission.BLUETOOTH"/>
             <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
             <uses-feature android:name="android.hardware.camera" android:required="false"/>
-            <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
-              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode" android:windowSoftInputMode="adjustResize">
+            <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:requestLegacyExternalStorage="true">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode|smallestScreenSize|density" android:windowSoftInputMode="adjustResize">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
+              <service android:name=".BgJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+              <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="specialUse">
+                <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Receiving internal company chat messages and approval tasks"/>
+              </service>
+              <receiver android:name=".Receiver" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+              </receiver>
+              <provider android:name=".Files" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true"/>
             </application>
           </manifest>
-          G
-          cat > $R/drawable/ic_fg.xml <<'G'
+          SRC_EOF
+          mkdir -p "$P/app/src/main/res/drawable"
+          cat > "$P/app/src/main/res/drawable/ic_fg.xml" <<'SRC_EOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
             <path android:fillColor="#FFFFFF" android:pathData="M34,38h40a4,4 0,0 1,4 4v28a4,4 0,0 1,-4 4H34a4,4 0,0 1,-4 -4V42a4,4 0,0 1,4 -4z M38,46v20h3V46z M45,46v20h2V46z M51,46v20h4V46z M59,46v20h2V46z M65,46v20h4V46z" android:fillType="evenOdd"/>
           </vector>
-          G
-          cat > $R/drawable/ic_bgd.xml <<'G'
+          SRC_EOF
+          mkdir -p "$P/app/src/main/res/drawable"
+          cat > "$P/app/src/main/res/drawable/ic_stat.xml" <<'SRC_EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M4,3h16a2,2 0,0 1,2 2v10a2,2 0,0 1,-2 2H8l-4,4V5a2,2 0,0 1,2 -2z M7,8v2h10V8z M7,12v2h7v-2z" android:fillType="evenOdd"/>
+          </vector>
+          SRC_EOF
+          mkdir -p "$P/app/src/main/res/drawable"
+          cat > "$P/app/src/main/res/drawable/ic_bgd.xml" <<'SRC_EOF'
           <shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="@color/ic_bg"/></shape>
-          G
-          cat > $R/mipmap-anydpi-v26/ic_launcher.xml <<'G'
+          SRC_EOF
+          mkdir -p "$P/app/src/main/res/mipmap-anydpi-v26"
+          cat > "$P/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" <<'SRC_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fg"/></adaptive-icon>
-          G
-          cat > $J/MainActivity.java <<'G'
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/BgJob.java" <<'SRC_EOF'
           package com.sho3eb.erp;
-          import android.app.*; import android.os.*; import android.webkit.*; import android.content.*; import android.net.Uri; import android.graphics.Color; import android.view.*;
+
+          import android.app.job.JobInfo;
+          import android.app.job.JobParameters;
+          import android.app.job.JobScheduler;
+          import android.app.job.JobService;
+          import android.content.ComponentName;
+          import android.content.Context;
+
+          /** فحص دوري كل ~15 دقيقة حتى والتطبيق مغلق (يحترم وضع توفير الطاقة). */
+          public class BgJob extends JobService {
+            private Engine e;
+
+            @Override public boolean onStartJob(JobParameters p) {
+              if (Engine.live != null) return false; // الاستقبال الفوري يعمل بالفعل
+              e = new Engine(this, 1, () -> jobFinished(p, false));
+              e.start();
+              return true;
+            }
+
+            @Override public boolean onStopJob(JobParameters p) { if (e != null) e.finish(); return true; }
+
+            static void schedule(Context c) {
+              JobScheduler js = c.getSystemService(JobScheduler.class);
+              if (js == null || js.getPendingJob(77) != null) return;
+              js.schedule(new JobInfo.Builder(77, new ComponentName(c, BgJob.class))
+                  .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                  .setPeriodic(15 * 60 * 1000L)
+                  .setPersisted(true).build());
+            }
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/Bridge.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.NotificationManager;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.media.MediaScannerConnection;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.os.PowerManager;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
+          import android.print.PrintAttributes;
+          import android.print.PrintManager;
+          import android.provider.MediaStore;
+          import android.provider.Settings;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          /** الجسر بين صفحة البرنامج ونظام أندرويد: إشعارات، حفظ ومشاركة الملفات، الطباعة، التحديث، والعمل في الخلفية. */
+          public class Bridge {
+            private static final List<WebView> printing = new ArrayList<>();
+            final Context ctx; final Engine eng;
+
+            Bridge(Context c, Engine e) { ctx = c; eng = e; }
+
+            private Activity act() { return ctx instanceof Activity ? (Activity) ctx : null; }
+            private Context app() { return ctx.getApplicationContext(); }
+
+            // ---------- معلومات ----------
+            @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
+            @JavascriptInterface public int versionCode() { return BuildConfig.VERSION_CODE; }
+            @JavascriptInterface public String flavor() { return BuildConfig.APP; }
+            @JavascriptInterface public String company() { return Co.company(app()); }
+            @JavascriptInterface public String embedded() { return Co.embedded(app()).toString(); }
+            @JavascriptInterface public int isBg() { return eng == null ? 0 : eng.mode; }
+            @JavascriptInterface public void setCompany(String c) {
+              if (c == null) c = "";
+              String old = Co.prefs(app()).getString("c", "");
+              if (!c.equals(old)) { Co.prefs(app()).edit().putString("c", c).apply(); bgReload(); }
+            }
+
+            // ---------- الإشعارات ----------
+            @JavascriptInterface public void notify(String title, String body, String tag) { Notif.show(app(), title, body, tag); }
+            @JavascriptInterface public void vibrate(int ms) {
+              Vibrator v = app().getSystemService(Vibrator.class);
+              if (v != null) v.vibrate(VibrationEffect.createOneShot(Math.max(20, ms), VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+            @JavascriptInterface public boolean notifEnabled() { return app().getSystemService(NotificationManager.class).areNotificationsEnabled(); }
+            @JavascriptInterface public void notifSettings() {
+              start(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app().getPackageName()));
+            }
+
+            // ---------- العمل في الخلفية ----------
+            @JavascriptInterface public void bgDone() { if (eng != null && eng.mode == 1) eng.finish(); }
+            @JavascriptInterface public void bgReload() { Engine e = Engine.live; if (e != null && e != eng) e.reload(); }
+            @JavascriptInterface public boolean isLive() { return Co.live(app()); }
+            @JavascriptInterface public boolean liveRunning() { return Engine.live != null; }
+            @JavascriptInterface public void setLive(boolean on) { LiveService.set(app(), on); }
+            @JavascriptInterface public boolean batteryOk() {
+              PowerManager pm = app().getSystemService(PowerManager.class);
+              return pm != null && pm.isIgnoringBatteryOptimizations(app().getPackageName());
+            }
+            @JavascriptInterface public void batteryOpt() {
+              try { start(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + app().getPackageName()))); }
+              catch (Throwable e) { start(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+            }
+
+            // ---------- الملفات ----------
+            private static String clean(String n) {
+              n = n == null ? "" : n.replaceAll("[\\\\/:*?\"<>|\\n\\r]", "_").trim();
+              return n.isEmpty() ? "file-" + System.currentTimeMillis() : n;
+            }
+
+            private File cache(String name, byte[] data) throws Exception {
+              File f = new File(Files.dir(app()), name);
+              try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+              return f;
+            }
+
+            /** يحفظ الملف في «التنزيلات/Sho3eb» ثم يفتحه بالتطبيق المناسب إن طُلب. */
+            @JavascriptInterface public String saveFile(String name, String mime, String b64, boolean open) {
+              try {
+                byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                name = clean(name);
+                if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+                String where = "";
+                if (Build.VERSION.SDK_INT >= 29) {
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                  v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Sho3eb");
+                  Uri u = app().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                  if (u != null) { try (OutputStream o = app().getContentResolver().openOutputStream(u)) { o.write(data); } where = "Download/Sho3eb"; }
+                } else if (app().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+                  File d = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Sho3eb");
+                  d.mkdirs();
+                  File f = new File(d, name);
+                  try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+                  MediaScannerConnection.scanFile(app(), new String[]{f.getAbsolutePath()}, new String[]{mime}, null);
+                  where = "Download/Sho3eb";
+                }
+                File f = cache(name, data);
+                if (open) {
+                  Intent it = new Intent(Intent.ACTION_VIEW).setDataAndType(Files.uri(app(), f), mime)
+                      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                  try { app().startActivity(it); } catch (Throwable e) { return where.isEmpty() ? "noapp" : "saved:" + where; }
+                }
+                return where.isEmpty() ? "ok" : "saved:" + where;
+              } catch (Throwable e) { return "err:" + e.getMessage(); }
+            }
+
+            @JavascriptInterface public String shareFile(String name, String mime, String b64, String text) {
+              try {
+                File f = cache(clean(name), Base64.decode(b64, Base64.DEFAULT));
+                Intent s = new Intent(Intent.ACTION_SEND).setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime)
+                    .putExtra(Intent.EXTRA_STREAM, Files.uri(app(), f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (text != null && !text.isEmpty()) s.putExtra(Intent.EXTRA_TEXT, text);
+                start(Intent.createChooser(s, "مشاركة").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                return "ok";
+              } catch (Throwable e) { return "err:" + e.getMessage(); }
+            }
+
+            @JavascriptInterface public void shareText(String text) {
+              start(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "مشاركة"));
+            }
+
+            @JavascriptInterface public void openExternal(String url) {
+              try { start(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Throwable ignored) {}
+            }
+
+            // ---------- تثبيت تحديث ----------
+            @JavascriptInterface public boolean canInstall() { return app().getPackageManager().canRequestPackageInstalls(); }
+            @JavascriptInterface public String installApk(String name, String b64) {
+              try {
+                File f = cache(clean(name), Base64.decode(b64, Base64.DEFAULT));
+                if (!canInstall()) {
+                  start(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app().getPackageName())));
+                  return "perm";
+                }
+                start(new Intent(Intent.ACTION_VIEW).setDataAndType(Files.uri(app(), f), "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                return "ok";
+              } catch (Throwable e) { return "err:" + e.getMessage(); }
+            }
+
+            // ---------- الطباعة ----------
+            @JavascriptInterface public void printHtml(final String html, final String title) {
+              final Activity a = act();
+              if (a == null) return;
+              a.runOnUiThread(() -> {
+                final WebView pw = new WebView(a);
+                pw.setWebViewClient(new WebViewClient() {
+                  boolean done;
+                  @Override public void onPageFinished(final WebView v, String url) {
+                    if (done) return;
+                    done = true;
+                    v.postDelayed(() -> {
+                      try {
+                        String t = title == null || title.isEmpty() ? "Sho3eb" : title;
+                        PrintManager pm = (PrintManager) a.getSystemService(Context.PRINT_SERVICE);
+                        pm.print(t, v.createPrintDocumentAdapter(t), new PrintAttributes.Builder().build());
+                      } catch (Throwable ignored) {}
+                    }, 400);
+                  }
+                });
+                synchronized (printing) { printing.add(pw); while (printing.size() > 3) printing.remove(0).destroy(); }
+                pw.loadDataWithBaseURL(BuildConfig.BASE, html, "text/html", "utf-8", null);
+              });
+            }
+
+            private void start(Intent it) {
+              Activity a = act();
+              try { if (a != null) a.startActivity(it); else app().startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+              catch (Throwable ignored) {}
+            }
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/Co.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.net.Uri;
+          import java.io.RandomAccessFile;
+          import java.nio.ByteBuffer;
+          import java.nio.ByteOrder;
+          import java.nio.charset.StandardCharsets;
+          import org.json.JSONObject;
+
+          /** إعدادات التطبيق + قراءة رمز الشركة المضمَّن في كتلة توقيع APK (يُضاف عند التنزيل دون كسر التوقيع). */
+          public final class Co {
+            static final int ID = 0x53483342; // "B3HS"
+            private static JSONObject emb;
+
+            static SharedPreferences prefs(Context c) { return c.getSharedPreferences("erp", Context.MODE_PRIVATE); }
+
+            static synchronized JSONObject embedded(Context c) {
+              if (emb != null) return emb;
+              emb = new JSONObject();
+              try (RandomAccessFile f = new RandomAccessFile(c.getApplicationInfo().sourceDir, "r")) {
+                long len = f.length();
+                int scan = (int) Math.min(len, 65557);
+                byte[] t = new byte[scan];
+                f.seek(len - scan); f.readFully(t);
+                ByteBuffer b = ByteBuffer.wrap(t).order(ByteOrder.LITTLE_ENDIAN);
+                int eo = -1;
+                for (int i = scan - 22; i >= 0; i--) if (b.getInt(i) == 0x06054b50) { eo = i; break; }
+                if (eo < 0) return emb;
+                long cd = b.getInt(eo + 16) & 0xffffffffL;
+                if (cd < 32) return emb;
+                byte[] ft = new byte[24];
+                f.seek(cd - 24); f.readFully(ft);
+                if (!new String(ft, 8, 16, StandardCharsets.US_ASCII).equals("APK Sig Block 42")) return emb;
+                long sz = ByteBuffer.wrap(ft).order(ByteOrder.LITTLE_ENDIAN).getLong(0);
+                if (sz < 24 || sz > 64L * 1024 * 1024) return emb;
+                byte[] blk = new byte[(int) (sz - 24)];
+                f.seek(cd - sz - 8 + 8); f.readFully(blk);
+                ByteBuffer p = ByteBuffer.wrap(blk).order(ByteOrder.LITTLE_ENDIAN);
+                while (p.remaining() >= 12) {
+                  long l = p.getLong(); int id = p.getInt(); int vl = (int) (l - 4);
+                  if (vl < 0 || vl > p.remaining()) break;
+                  if (id == ID) { byte[] v = new byte[vl]; p.get(v); emb = new JSONObject(new String(v, StandardCharsets.UTF_8)); break; }
+                  p.position(p.position() + vl);
+                }
+              } catch (Throwable e) { emb = new JSONObject(); }
+              return emb;
+            }
+
+            /** رمز الشركة: المضمَّن في الملف ← ثم المحدد عند البناء ← ثم المحفوظ على الجهاز. */
+            static String company(Context c) {
+              String s = embedded(c).optString("c", "");
+              if (s.isEmpty()) s = BuildConfig.CODE;
+              if (s.isEmpty()) s = prefs(c).getString("c", "");
+              return s;
+            }
+
+            static boolean live(Context c) { return prefs(c).getBoolean("live", BuildConfig.LIVE_DEFAULT); }
+
+            /** mode: 0 الواجهة، 1 فحص خلفي لمرة، 2 استقبال فوري مستمر */
+            static String startUrl(Context c, int mode) {
+              StringBuilder u = new StringBuilder(BuildConfig.BASE).append('?');
+              if (!BuildConfig.APP.isEmpty()) u.append("app=").append(BuildConfig.APP).append('&');
+              String co = company(c);
+              if (!co.isEmpty()) u.append("c=").append(Uri.encode(co)).append('&');
+              if (mode > 0) u.append("bg=").append(mode).append('&');
+              u.append("av=").append(BuildConfig.VERSION_CODE);
+              return u.toString();
+            }
+
+            private Co() {}
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/Engine.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.annotation.SuppressLint;
+          import android.content.Context;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          /** متصفح مخفي يشغّل نفس منطق البرنامج (الرسائل والمهام) في الخلفية بدون واجهة. */
+          public final class Engine {
+            static volatile Engine live;
+            final Context ctx; final int mode; Runnable done; WebView w;
+            final Handler h = new Handler(Looper.getMainLooper());
+
+            Engine(Context c, int mode, Runnable done) { this.ctx = c.getApplicationContext(); this.mode = mode; this.done = done; }
+
+            @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
+            void start() {
+              h.post(() -> {
+                try {
+                  w = new WebView(ctx);
+                  WebSettings s = w.getSettings();
+                  s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
+                  s.setUserAgentString(s.getUserAgentString() + " Sho3ebApp/" + BuildConfig.VERSION_NAME + " bg");
+                  w.addJavascriptInterface(new Bridge(ctx, this), "Android");
+                  w.setWebViewClient(new WebViewClient());
+                  w.loadUrl(Co.startUrl(ctx, mode));
+                } catch (Throwable e) { finish(); }
+              });
+              if (mode == 1) h.postDelayed(this::finish, 70000);
+            }
+
+            void eval(String js) { h.post(() -> { if (w != null) w.evaluateJavascript(js, null); }); }
+            void reload() { h.post(() -> { if (w != null) w.loadUrl(Co.startUrl(ctx, mode)); }); }
+
+            void finish() {
+              h.post(() -> {
+                h.removeCallbacksAndMessages(null);
+                if (w != null) { try { w.stopLoading(); w.destroy(); } catch (Throwable ignored) {} w = null; }
+                Runnable d = done; done = null;
+                if (d != null) d.run();
+              });
+            }
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/Files.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.content.ContentProvider;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.database.Cursor;
+          import android.database.MatrixCursor;
+          import android.net.Uri;
+          import android.os.ParcelFileDescriptor;
+          import android.provider.OpenableColumns;
+          import android.webkit.MimeTypeMap;
+          import java.io.File;
+          import java.io.FileNotFoundException;
+
+          /** مزوّد ملفات بسيط لفتح/مشاركة/تثبيت الملفات المحفوظة من داخل التطبيق. */
+          public class Files extends ContentProvider {
+            static File dir(Context c) { File d = new File(c.getCacheDir(), "out"); d.mkdirs(); return d; }
+            static Uri uri(Context c, File f) { return Uri.parse("content://" + c.getPackageName() + ".files/" + Uri.encode(f.getName())); }
+
+            private File file(Uri u) throws FileNotFoundException {
+              String n = u.getLastPathSegment();
+              if (n == null || n.contains("/") || n.contains("..")) throw new FileNotFoundException();
+              File f = new File(dir(getContext()), n);
+              if (!f.exists()) throw new FileNotFoundException();
+              return f;
+            }
+
+            @Override public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
+              return ParcelFileDescriptor.open(file(u), ParcelFileDescriptor.MODE_READ_ONLY);
+            }
+
+            @Override public String getType(Uri u) {
+              String n = u.getLastPathSegment() == null ? "" : u.getLastPathSegment();
+              String ext = n.contains(".") ? n.substring(n.lastIndexOf('.') + 1).toLowerCase() : "";
+              if (ext.equals("apk")) return "application/vnd.android.package-archive";
+              String m = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+              return m == null ? "application/octet-stream" : m;
+            }
+
+            @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
+              MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
+              try { File f = file(u); c.addRow(new Object[]{f.getName(), f.length()}); } catch (FileNotFoundException ignored) {}
+              return c;
+            }
+
+            @Override public boolean onCreate() { return true; }
+            @Override public Uri insert(Uri u, ContentValues v) { return null; }
+            @Override public int delete(Uri u, String s, String[] a) { return 0; }
+            @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/LiveService.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.app.AlarmManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.os.SystemClock;
+
+          /** استقبال فوري: خدمة أمامية صامتة تفحص الرسائل والمهام كل 30 ثانية، وتنبيه نظام كل ~5 دقائق أثناء سكون الجهاز. */
+          public class LiveService extends Service {
+            static final long TICK = 30000, ALARM = 5 * 60 * 1000L, RELOAD = 45 * 60 * 1000L;
+            private final Handler h = new Handler(Looper.getMainLooper());
+            private long started;
+            private final Runnable tick = new Runnable() {
+              @Override public void run() {
+                Engine e = Engine.live;
+                if (e == null) return;
+                if (SystemClock.elapsedRealtime() - started > RELOAD) { started = SystemClock.elapsedRealtime(); e.reload(); }
+                else e.eval("window.bgTick&&bgTick()");
+                h.postDelayed(this, TICK);
+              }
+            };
+
+            @Override public int onStartCommand(Intent i, int f, int id) {
+              if (Build.VERSION.SDK_INT >= 34) startForeground(9, Notif.liveNote(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+              else startForeground(9, Notif.liveNote(this));
+              if (Engine.live == null) {
+                Engine e = new Engine(this, 2, null);
+                Engine.live = e; e.start();
+                started = SystemClock.elapsedRealtime();
+                h.postDelayed(tick, TICK);
+              }
+              alarm(this);
+              return START_STICKY;
+            }
+
+            @Override public void onDestroy() {
+              h.removeCallbacks(tick);
+              Engine e = Engine.live; Engine.live = null;
+              if (e != null) e.finish();
+              AlarmManager am = getSystemService(AlarmManager.class);
+              if (am != null) am.cancel(alarmPi(this));
+              super.onDestroy();
+            }
+
+            @Override public IBinder onBind(Intent i) { return null; }
+
+            static PendingIntent alarmPi(Context c) {
+              return PendingIntent.getBroadcast(c, 5, new Intent(c, Receiver.class).setAction("com.sho3eb.erp.TICK"), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            }
+
+            static void alarm(Context c) {
+              AlarmManager am = c.getSystemService(AlarmManager.class);
+              if (am != null) am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ALARM, alarmPi(c));
+            }
+
+            static void set(Context c, boolean on) {
+              Co.prefs(c).edit().putBoolean("live", on).apply();
+              Intent it = new Intent(c, LiveService.class);
+              if (on) { try { c.startForegroundService(it); } catch (Throwable ignored) {} }
+              else c.stopService(it);
+            }
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/MainActivity.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.annotation.SuppressLint;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.webkit.CookieManager;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import java.util.ArrayList;
+          import java.util.List;
+          import org.json.JSONObject;
+
           public class MainActivity extends Activity {
-            WebView w; ValueCallback<Uri[]> fileCb; static final int FC = 7;
+            private WebView w;
+            private ValueCallback<Uri[]> fileCb;
+            private String pendingTag = "";
+            private static final int FC = 7;
+
+            @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
-              getWindow().setStatusBarColor(Color.parseColor("#0f172a"));
-              w = new WebView(this); setContentView(w);
+              getWindow().setStatusBarColor(Color.parseColor(BuildConfig.COLOR));
+              Notif.channels(this);
+              w = new WebView(this);
+              setContentView(w);
               WebSettings s = w.getSettings();
-              s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
-              s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true); s.setUserAgentString(s.getUserAgentString() + " Sho3ebApp/" + BuildConfig.VERSION_NAME);
+              s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
+              s.setUserAgentString(s.getUserAgentString() + " Sho3ebApp/" + BuildConfig.VERSION_NAME);
               CookieManager.getInstance().setAcceptCookie(true);
-              w.addJavascriptInterface(new Bridge(this), "Android");
+              w.addJavascriptInterface(new Bridge(this, null), "Android");
               w.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                  Uri u = r.getUrl(); String h = u.getHost();
-                  if (h != null && (h.equalsIgnoreCase(BuildConfig.HOST) || h.endsWith("supabase.co"))) return false;
-                  try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {}
+                  Uri u = r.getUrl(); String h = u.getHost(); String sc = u.getScheme() == null ? "" : u.getScheme();
+                  if ((sc.equals("https") || sc.equals("http")) && h != null && (h.equalsIgnoreCase(BuildConfig.HOST) || h.endsWith("supabase.co"))) return false;
+                  try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
                   return true;
+                }
+                @Override public void onPageFinished(WebView v, String url) {
+                  if (!pendingTag.isEmpty()) { final String t = pendingTag; pendingTag = ""; v.postDelayed(() -> openTag(t), 2500); }
+                }
+                @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                  if (!r.isForMainFrame()) return;
+                  String go = JSONObject.quote(Co.startUrl(MainActivity.this, 0));
+                  v.loadDataWithBaseURL(null, "<html dir=rtl><meta name=viewport content='width=device-width'><body style='font-family:sans-serif;text-align:center;padding:40px 16px;color:#334'>"
+                      + "<div style='font-size:56px'>📡</div><h3>لا يوجد اتصال بالإنترنت</h3><p>تحقق من الشبكة ثم أعد المحاولة.</p>"
+                      + "<button style='font-size:18px;padding:10px 28px;border:0;border-radius:10px;background:" + BuildConfig.COLOR + ";color:#fff' onclick='location.href=" + go.replace("'", "&#39;") + "'>إعادة المحاولة</button>"
+                      + "<script>addEventListener('online',function(){location.href=" + go + "})</script></body></html>", "text/html", "utf-8", null);
                 }
               });
               w.setWebChromeClient(new WebChromeClient() {
-                @Override public void onPermissionRequest(final PermissionRequest r) { runOnUiThread(new Runnable() { public void run() { r.grant(r.getResources()); } }); }
+                @Override public void onPermissionRequest(final PermissionRequest r) { runOnUiThread(() -> r.grant(r.getResources())); }
                 @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                  if (fileCb != null) fileCb.onReceiveValue(null); fileCb = cb;
+                  if (fileCb != null) fileCb.onReceiveValue(null);
+                  fileCb = cb;
                   try { startActivityForResult(p.createIntent(), FC); } catch (Exception e) { fileCb = null; return false; }
                   return true;
                 }
               });
-              w.setDownloadListener(new DownloadListener() { public void onDownloadStart(String url, String ua, String cd, String mt, long len) { if (url.startsWith("http")) try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception e) {} } });
-              if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.CAMERA", "android.permission.POST_NOTIFICATIONS"}, 2);
-              else requestPermissions(new String[]{"android.permission.CAMERA"}, 2);
-              NotificationChannel ch = new NotificationChannel("erp", "الرسائل والمهام", NotificationManager.IMPORTANCE_HIGH);
-              ch.enableVibration(true); ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(ch);
-              if (b != null) w.restoreState(b); else w.loadUrl(BuildConfig.START_URL);
+              w.setDownloadListener((url, ua, cd, mt, len) -> {
+                if (url.startsWith("http")) try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
+              });
+              List<String> perms = new ArrayList<>();
+              perms.add("android.permission.CAMERA");
+              if (Build.VERSION.SDK_INT >= 33) perms.add("android.permission.POST_NOTIFICATIONS");
+              if (Build.VERSION.SDK_INT < 29) perms.add("android.permission.WRITE_EXTERNAL_STORAGE");
+              requestPermissions(perms.toArray(new String[0]), 2);
+              pendingTag = tagOf(getIntent());
+              w.loadUrl(Co.startUrl(this, 0));
+              BgJob.schedule(this);
+              if (Co.live(this)) LiveService.set(this, true);
             }
-            @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); w.saveState(o); }
+
+            private static String tagOf(Intent i) { String t = i == null ? null : i.getStringExtra("tag"); return t == null ? "" : t; }
+
+            private void openTag(String t) { if (w != null && !t.isEmpty()) w.evaluateJavascript("window.appOpenTag&&appOpenTag(" + JSONObject.quote(t) + ")", null); }
+
+            @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); openTag(tagOf(i)); }
+
+            @Override protected void onResume() { super.onResume(); if (w != null) w.evaluateJavascript("window.appResume&&appResume()", null); }
+
             @Override protected void onActivityResult(int rq, int rc, Intent d) {
               if (rq == FC && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(rc, d)); fileCb = null; }
               else super.onActivityResult(rq, rc, d);
             }
-            @Override public void onBackPressed() { if (w.canGoBack()) w.goBack(); else moveTaskToBack(true); }
-            public static class Bridge {
-              final Activity a; int n = 100;
-              Bridge(Activity a) { this.a = a; }
-              @JavascriptInterface public void notify(String title, String body, String tag) {
-                NotificationManager nm = (NotificationManager) a.getSystemService(Context.NOTIFICATION_SERVICE);
-                Intent it = new Intent(a, MainActivity.class); it.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                PendingIntent pi = PendingIntent.getActivity(a, 0, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-                Notification.Builder nb = new Notification.Builder(a, "erp").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(body)
-                  .setStyle(new Notification.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(pi);
-                nm.notify(tag == null || tag.isEmpty() ? n++ : tag.hashCode(), nb.build());
-              }
-              @JavascriptInterface public void vibrate(int ms) { Vibrator v = (Vibrator) a.getSystemService(Context.VIBRATOR_SERVICE); if (v != null) v.vibrate(VibrationEffect.createOneShot(Math.max(20, ms), VibrationEffect.DEFAULT_AMPLITUDE)); }
-              @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
+
+            @Override public void onBackPressed() {
+              w.evaluateJavascript("window.appBack?appBack():false", v -> {
+                if ("true".equals(v)) return;
+                if (w.canGoBack()) w.goBack(); else moveTaskToBack(true);
+              });
             }
           }
-          G
-          # إزالة إزاحة الأسطر الناتجة عن تنسيق YAML
-          find $P -type f \( -name '*.gradle' -o -name '*.xml' -o -name '*.java' \) -exec sed -i 's/^          //' {} +
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/Notif.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.media.AudioAttributes;
+          import android.media.RingtoneManager;
+
+          public final class Notif {
+            static final String CH = "erp_msgs", CH_LIVE = "erp_live";
+
+            static void channels(Context c) {
+              NotificationManager nm = c.getSystemService(NotificationManager.class);
+              if (nm.getNotificationChannel(CH) == null) {
+                NotificationChannel ch = new NotificationChannel(CH, "الرسائل والمهام", NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription("رسائل التواصل الجديدة والمستندات التي تنتظر إجراءك");
+                ch.enableVibration(true); ch.setVibrationPattern(new long[]{0, 250, 120, 250});
+                ch.enableLights(true); ch.setLightColor(Color.parseColor("#1d4ed8"));
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+                ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT).build());
+                nm.createNotificationChannel(ch);
+              }
+              if (nm.getNotificationChannel(CH_LIVE) == null) {
+                NotificationChannel l = new NotificationChannel(CH_LIVE, "الاستقبال الفوري (صامت)", NotificationManager.IMPORTANCE_MIN);
+                l.setDescription("إشعار ثابت صامت يُبقي استقبال الرسائل يعمل والتطبيق مغلق");
+                l.setShowBadge(false);
+                nm.createNotificationChannel(l);
+              }
+            }
+
+            static PendingIntent open(Context c, String tag) {
+              Intent it = new Intent(c, MainActivity.class);
+              it.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+              it.putExtra("tag", tag == null ? "" : tag);
+              return PendingIntent.getActivity(c, tag == null ? 0 : tag.hashCode(), it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            }
+
+            static void show(Context c, String title, String body, String tag) {
+              channels(c);
+              NotificationManager nm = c.getSystemService(NotificationManager.class);
+              Notification.Builder b = new Notification.Builder(c, CH)
+                  .setSmallIcon(R.drawable.ic_stat)
+                  .setColor(Color.parseColor(BuildConfig.COLOR))
+                  .setContentTitle(title).setContentText(body)
+                  .setStyle(new Notification.BigTextStyle().bigText(body))
+                  .setCategory(tag != null && tag.startsWith("chat") ? Notification.CATEGORY_MESSAGE : Notification.CATEGORY_REMINDER)
+                  .setAutoCancel(true).setShowWhen(true).setWhen(System.currentTimeMillis())
+                  .setGroup("erp").setContentIntent(open(c, tag));
+              nm.notify(tag == null || tag.isEmpty() ? (int) (System.currentTimeMillis() % 100000) : tag.hashCode(), b.build());
+            }
+
+            static Notification liveNote(Context c) {
+              channels(c);
+              return new Notification.Builder(c, CH_LIVE)
+                  .setSmallIcon(R.drawable.ic_stat).setColor(Color.parseColor(BuildConfig.COLOR))
+                  .setContentTitle(c.getString(R.string.app_name))
+                  .setContentText("استقبال الرسائل والمهام يعمل في الخلفية")
+                  .setOngoing(true).setShowWhen(false).setContentIntent(open(c, "")).build();
+            }
+
+            private Notif() {}
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/Receiver.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.PowerManager;
+
+          /** بعد إعادة تشغيل الجهاز أو تحديث التطبيق: إعادة الجدولة. وتنبيه السكون: فحص سريع مع إبقاء المعالج مستيقظًا لحظيًا. */
+          public class Receiver extends BroadcastReceiver {
+            @Override public void onReceive(Context c, Intent i) {
+              String a = i.getAction() == null ? "" : i.getAction();
+              if (a.equals("com.sho3eb.erp.TICK")) {
+                Engine e = Engine.live;
+                if (e == null) return;
+                PowerManager pm = c.getSystemService(PowerManager.class);
+                PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sho3eb:tick");
+                wl.acquire(25000);
+                e.eval("window.bgTick&&bgTick()");
+                LiveService.alarm(c);
+                return;
+              }
+              BgJob.schedule(c);
+              if (Co.live(c)) LiveService.set(c, true);
+            }
+          }
+          SRC_EOF
       - name: Build APKs
         run: |
-          cd apk
-          gradle assembleRelease --no-daemon -q
+          set -e
+          cd _android
+          gradle assembleRelease --no-daemon --console=plain --warning-mode=none
           mkdir -p ../dist
-          for f in recv labels me; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
+          for f in recv labels me erp; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
           ls -la ../dist
       - name: Publish release (android-latest)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --title "تطبيقات أندرويد — Sho3eb ERP" --notes "تُحدَّث تلقائيًا. ثبّت الملف المناسب: الاستلام والجرد / طباعة الاستيكرات / مهامي والتواصل."
+          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --title "تطبيقات أندرويد — Sho3eb ERP" --notes "تُحدَّث تلقائيًا."
           gh release upload android-latest dist/*.apk --clobber
-          gh release edit android-latest --notes "آخر تحديث: $(date -u +'%Y-%m-%d %H:%M') UTC — البناء رقم ${GITHUB_RUN_NUMBER} — العنوان: ${BASE}"
+          gh release edit android-latest --notes "آخر تحديث: $(date -u +'%Y-%m-%d %H:%M') UTC — البناء رقم ${GITHUB_RUN_NUMBER} — ${BASE} — للتنزيل المرتبط بالشركة استخدم إعدادات الشركة في البرنامج."
+      - name: Publish to site folder apk/ (company-bound downloads)
+        run: |
+          set -e
+          mkdir -p apk
+          cp dist/*.apk apk/
+          printf '{"v":%s,"t":"%s"}\n' "$GITHUB_RUN_NUMBER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > apk/version.json
+          AT='@'
+          git config user.name "sho3eb-bot"
+          git config user.email "sho3eb-bot${AT}users.noreply.github.com"
+          git add apk
+          git commit -q -m "Android apps build ${GITHUB_RUN_NUMBER} [skip ci]" || exit 0
+          for i in 1 2 3 4; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 6; done
