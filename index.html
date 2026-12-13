@@ -184,7 +184,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.13-CH';
+const BUILD='2026.12.13-CI';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -6130,6 +6130,15 @@ async function scForceDetach(id){const c=SUPER.find(x=>x.id==id)||{};const s1=sv
  <p class="muted" style="font-size:12px">الأفضل: أصلح السيرفر أولًا (🩺 ← إصلاح شامل، أو شغّل برنامج التجهيز على الجهاز) ثم استخدم «فصل ونقل للرئيسي». استخدم الفصل الإجباري فقط عند تلف الجهاز نهائيًا. بيانات السيرفر القديم تبقى عليه ويمكن نقلها لاحقًا متى عاد.</p>
  <label>للتأكيد اكتب: فصل</label><input id="fd_ok"><div class="bar" style="margin-top:10px"><button class="btn r" onclick="scForceDetachDo('${id}')">تنفيذ الفصل الإجباري</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);}
 async function scForceDetachDo(id){if(($('#fd_ok').value||'').trim()!='فصل')return toast('اكتب «فصل» للتأكيد');try{await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:'S1'});closeM();toast('✅ أصبحت الشركة تعمل من السيرفر الرئيسي');scLoadAll();}catch(e){toast(e.message);}}
+// ===== CI: copies of a company across servers (active copy vs old copies) inside the server dialog =====
+async function scCopies(id){const out=[];await Promise.all(SERVERS.filter(x=>x.url&&x.online).map(async x=>{try{const r=await Promise.race([srvRpc(svConn(x),'erp_srv_export',{_secret:x.secret,_company:id,_part:'count'}),new Promise((_,j)=>setTimeout(()=>j(new Error('timeout')),12000))]);const n=(r||{}).docs||0;if(r&&(n||r.users))out.push({code:x.code,name:x.name,docs:n});}catch(e){}}));return out;}
+const _scMoveDlg1=scMoveDlg;scMoveDlg=async function(id){_scMoveDlg1(id);const c=SUPER.find(x=>x.id==id)||{};const cur=c.server_code||'S1';if(cur=='MOVING')return;
+ const m=$('#mbox');if(!m)return;const PH='<div class="card" style="margin:8px 0" data-cp="1"><span class="muted">⏳ فحص نسخ الشركة على السيرفرات…</span></div>';{const s0=m.innerHTML;const k=s0.indexOf('<label>');m.innerHTML=k>=0?s0.slice(0,k)+PH+s0.slice(k):s0+PH;}
+ const cps=await scCopies(id);const act=svByCode(cur)||{code:cur,name:cur};const byC={};cps.forEach(x=>byC[x.code]=x);
+ const rows=[`<tr><td>🟢 <b>${esc(act.name||cur)}</b> <span class="muted">(${esc(cur)})</span></td><td><b class="ok">النسخة الفعّالة</b> — يعمل عليها المستخدمون الآن</td><td>${byC[cur]?byC[cur].docs:(act.online?'—':'<span class="low">السيرفر غير متصل</span>')}</td></tr>`];
+ cps.filter(x=>x.code!=cur).forEach(x=>rows.push(`<tr><td>📦 ${esc(x.name)} <span class="muted">(${esc(x.code)})</span></td><td class="muted">نسخة قديمة من قبل النقل — لا تُستخدم ولا تتحدث</td><td>${x.docs}</td></tr>`));
+ const s1=m.innerHTML,a=s1.indexOf('<div class="card" style="margin:8px 0" data-cp="1">');if(a<0)return;const b=s1.indexOf('</div>',a)+6;m.innerHTML=s1.slice(0,a)+'<div class="card" style="margin:8px 0" data-cp="1">'+`<b>🗂️ أماكن وجود بيانات الشركة</b><div style="overflow:auto"><table style="margin-top:6px"><tr><th>السيرفر</th><th>الحالة</th><th>السجلات</th></tr>${rows.join('')}</table></div>${cps.some(x=>x.code!=cur)?'<p class="muted" style="font-size:12px;margin:6px 0 0">الشركة تعمل من سيرفر واحد فقط (الفعّال). النسخة القديمة تبقى احتياطًا؛ النقل إليها يستبدلها ببيانات النسخة الفعّالة الأحدث، ويمكن حذفها عند النقل لتوفير المساحة.</p>':''}`+'</div>'+s1.slice(b);
+ const sel=$('#mv_to');if(sel)[...sel.options].forEach(o=>{const x=byC[o.value];if(x&&o.value!=cur)o.textContent=o.textContent.replace(/\s*\(.*\)$/,'')+' — توجد عليه نسخة قديمة ('+x.docs+' سجل) ستُستبدل بالأحدث';});};
 // ---- شاشة الدخول: سبب واضح + إعادة محاولة تلقائية عند تعطل سيرفر الشركة ----
 const _doLogin0=doLogin;doLogin=async function(){const msg=$('#l_msg');await _doLogin0();if(ST.user||!ST.companyParam||!msg)return;const t=msg.textContent||'';if(!/الاتصال|غير متصل|لا يستجيب/.test(t))return;
  let res=null;try{res=await mrpc('erp_resolve',{_key:ST.companyParam});}catch(e){msg.innerHTML='<span class="low">تعذّر الوصول للإنترنت من هذا الجهاز — تحقق من الاتصال.</span>';return;}
