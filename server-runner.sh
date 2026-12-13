@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# RUNNER_VERSION: 6
+# ============================================================
+# Sho3eb ERP - Linux server runner (keeps the local server healthy)
+# - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
+# - A dead public link ("Tunnel not found") is replaced automatically
+# - Heartbeat every minute with health + specs; remote maintenance commands from the admin panel
+# - Hourly config check (server code/secret), daily backup (14 days), daily self-update
+# Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
+# ============================================================
+RUNNER_VER=6
+ROOT=/opt/sho3eb
+CFG="$ROOT/config.json"
+LOGF="$ROOT/logs/runner.log"
+TLOG="$ROOT/logs/tunnel.log"
+mkdir -p "$ROOT/logs" "$ROOT/backups"
+
+c() { jq -r ".$1 // empty" "$CFG"; }
+CODE=$(c code); SECRET=$(c secret); MAIN=$(c main); MKEY=$(c mainKey)
+PGPORT=$(c pgPort); APIPORT=$(c apiPort); SQLURL=$(c sqlUrl); RUNNERURL=$(c runnerUrl)
+API="http://127.0.0.1:${APIPORT:-3000}"
+
+HEALS=0; LAST_HEAL=''; LAST_ERR=''; API_ERR=''; TUN_ERR=''
+PG_OK=false; API_OK=false; TUN_OK=false; URL=''
+PG_FAIL=0; API_FAIL=0; TUN_FAIL=0; TUN_RESTARTS=0
+TUN_START=0; LAST_TUN_RESTART=0; LAST_BEAT=0; LAST_CFG=0; LAST_UPD=$(date +%s); LAST_BACKUP_DAY=''; MY_CODE=''
+STARTED=$(date -Iseconds)
+declare -a RECENT=()
+
+now() { date +%s; }
+log() {
+  local line; line="$(date -Iseconds) $*"
+  RECENT+=("$line"); [ ${#RECENT[@]} -gt 80 ] && RECENT=("${RECENT[@]:1}")
+  if [ -f "$LOGF" ] && [ "$(stat -c %s "$LOGF")" -gt 2097152 ]; then mv -f "$LOGF" "$LOGF.1"; fi
+  echo "$line" >> "$LOGF"
+}
+heal() { HEALS=$((HEALS+1)); LAST_HEAL="$(date -Iseconds) $*"; }
+q() { runuser -u postgres -- psql -p "$PGPORT" -d sho3eb -tAq -c "$1" 2>/dev/null; }
+main_rpc() { curl -s -m 25 -X POST "$MAIN/rest/v1/rpc/$1" -H "apikey: $MKEY" -H "Authorization: Bearer $MKEY" -H 'Content-Type: application/json; charset=utf-8' --data-binary "$2"; }
+http_code() { curl -s -o /dev/null -w '%{http_code}' -m 20 -H 'Accept: application/openapi+json' "$1/" 2>/dev/null; }
+# any answer below 500 means PostgREST answered (through the tunnel too); 5xx/000 = down
+api_ok() { local h; h=$(http_code "$1"); h=${h:-000}; if [ "$h" -ge 200 ] 2>/dev/null && [ "$h" -lt 500 ]; then return 0; fi; printf -v "$2" '%s' "HTTP $h"; return 1; }
+pg_ok() { runuser -u postgres -- pg_isready -p "$PGPORT" -q; }
+net_ok() { local h; h=$(curl -s -o /dev/null -w '%{http_code}' -m 12 -H "apikey: $MKEY" "$MAIN/rest/v1/"); [ "${h:-000}" != "000" ]; }
+tun_url() { grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$TLOG" 2>/dev/null | tail -1; }
+tun_dead() { tail -n 12 "$TLOG" 2>/dev/null | grep -qE 'Tunnel not found|Unauthorized|failed to request quick Tunnel|Too Many Requests|error="context canceled"'; }
+tail_f() { [ -f "$1" ] && tail -n "$2" "$1" 2>/dev/null; }
+
+start_db() { log 'db: restarting service'; systemctl restart postgresql; sleep 6; }
+start_api() { systemctl restart sho3eb-api; log 'api: (re)started'; sleep 4; }
+start_tunnel() {
+  systemctl stop sho3eb-tunnel; sleep 2
+  [ -f "$TLOG" ] && mv -f "$TLOG" "$TLOG.old"
+  systemctl start sho3eb-tunnel
+  TUN_START=$(now); LAST_TUN_RESTART=$(now); TUN_RESTARTS=$((TUN_RESTARTS+1)); URL=''; TUN_FAIL=0
+  log "tunnel: (re)started - $1"
+  for _ in $(seq 1 25); do sleep 3; URL=$(tun_url); [ -n "$URL" ] && break; done
+  if [ -n "$URL" ]; then sleep 6; if api_ok "$URL" TUN_ERR; then TUN_OK=true; else TUN_OK=false; fi; log "tunnel: new link $URL ok=$TUN_OK"; fi
+}
+
+fix_config() {
+  local res='' want="$CODE" cur cursec stuck
+  if ! [[ "$want" =~ ^S[0-9]+$ ]]; then echo "config.json has an invalid code: $want"; return; fi
+  cur=$(q "select coalesce((select v from erp_srv_cfg where k='code'),'')")
+  cursec=$(q "select coalesce((select v from erp_srv_cfg where k='secret'),'')")
+  if [ "$cur" != "$want" ]; then q "insert into erp_srv_cfg(k,v) values('code','$want') on conflict(k) do update set v=excluded.v" >/dev/null; res+="server code fixed: $cur -> $want"$'\n'; log "config: server code fixed $cur -> $want"; heal 'server code fixed'; fi
+  if [ "$cursec" != "$SECRET" ]; then q "insert into erp_srv_cfg(k,v) values('secret','${SECRET//\'/\'\'}') on conflict(k) do update set v=excluded.v" >/dev/null; res+='server secret fixed'$'\n'; log 'config: server secret fixed'; heal 'server secret fixed'; fi
+  MY_CODE=$(q "select coalesce((select v from erp_srv_cfg where k='code'),'')")
+  stuck=$(q "select count(*) from erp_companies where server_code='MOVING'")
+  [ -z "$res" ] && res="server code and secret are correct ($MY_CODE)"$'\n'
+  res+="companies stuck in MOVING: $stuck"$'\n'
+  res+="companies: $(q "select string_agg(name || ' [' || coalesce(server_code,'-') || '] ' || (select count(*) from erp_docs d where d.company_id=c.id), ' | ') from erp_companies c")"
+  echo "$res"
+}
+backup() {
+  local f; f="$ROOT/backups/sho3eb-$(date +%Y-%m-%d_%H%M).dump"
+  runuser -u postgres -- pg_dump -p "$PGPORT" -Fc sho3eb > "$f" 2>/dev/null
+  find "$ROOT/backups" -name '*.dump' -mtime +14 -delete 2>/dev/null
+  log "backup $f"
+  if [ -s "$f" ]; then jq -nc --arg file "$(basename "$f")" --argjson mb "$(du -m "$f" | cut -f1)" '{file:$file,mb:$mb}'; else rm -f "$f"; echo '"backup failed"'; fi
+}
+update_db() {
+  local f="$ROOT/server.sql" out
+  curl -fsSL -m 120 "$SQLURL?v=$(now)" -o "$f" || { echo '"download failed"'; return 1; }
+  chmod 644 "$f"
+  out=$(runuser -u postgres -- psql -p "$PGPORT" -d sho3eb -v ON_ERROR_STOP=1 -q -f "$f" 2>&1); local rc=$?
+  q "notify pgrst, 'reload schema'" >/dev/null
+  if [ $rc -ne 0 ]; then jq -nc --arg e "$(echo "$out" | tail -n 3)" '"schema error: "+$e'; return 1; fi
+  log 'db: schema updated'; echo '"schema updated"'
+}
+self_update() { # $1=force
+  local tmp="$ROOT/runner.new.sh" v
+  curl -fsSL -m 60 "$RUNNERURL?v=$(now)" -o "$tmp" || { echo 'download failed'; return 1; }
+  v=$(head -n 3 "$tmp" | grep -oE 'RUNNER_VERSION: *[0-9]+' | grep -oE '[0-9]+$')
+  if [ -z "$v" ]; then rm -f "$tmp"; echo 'invalid runner file'; return 1; fi
+  if [ "$1" != force ] && [ "$v" -le "$RUNNER_VER" ]; then rm -f "$tmp"; echo "already latest v$RUNNER_VER"; return 0; fi
+  bash -n "$tmp" || { rm -f "$tmp"; echo 'runner file has syntax errors'; return 1; }
+  chmod 755 "$tmp"; mv -f "$tmp" "$ROOT/runner.sh"
+  log "runner: updated to v$v, systemd restarts it"; echo "updated to v$v"
+}
+status_json() { jq -nc --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson tun "$TUN_OK" --arg url "$URL" --argjson heals "$HEALS" --arg lh "$LAST_HEAL" --argjson tr "$TUN_RESTARTS" '{pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,url:$url,heals:$heals,last_heal:$lh,tunnel_restarts:$tr}'; }
+
+run_cmd() { # $1 = command json
+  local id cmd res ok=true
+  id=$(echo "$1" | jq -r '.id'); cmd=$(echo "$1" | jq -r '.cmd')
+  case "$cmd" in
+    repair) start_db; start_api; start_tunnel 'manual repair'; pg_ok && PG_OK=true || PG_OK=false; api_ok "$API" API_ERR && API_OK=true || API_OK=false; heal 'manual repair'; res=$(status_json) ;;
+    restart_tunnel) start_tunnel 'manual'; res=$(status_json) ;;
+    restart_api) start_api; api_ok "$API" API_ERR && API_OK=true || API_OK=false; res=$(status_json) ;;
+    restart_db) start_db; start_api; pg_ok && PG_OK=true || PG_OK=false; api_ok "$API" API_ERR && API_OK=true || API_OK=false; res=$(status_json) ;;
+    backup) res=$(backup) ;;
+    update_db) res=$(update_db) || ok=false ;;
+    update_runner) res=$(jq -nc --arg v "$(self_update force)" '$v') ;;
+    fix_config) res=$(jq -nc --arg v "$(fix_config)" '$v') ;;
+    compact) local b a; b=$(q "select pg_database_size('sho3eb')"); q 'VACUUM (FULL, ANALYZE) erp_docs' >/dev/null; q 'VACUUM ANALYZE' >/dev/null; a=$(q "select pg_database_size('sho3eb')")
+             res=$(jq -nc --arg v "database compacted: $((b/1048576)) MB -> $((a/1048576)) MB" '$v'); log "compact $((b/1048576)) -> $((a/1048576)) MB"; LAST_BEAT=0 ;;
+    logs) res=$(jq -nc --arg run "$(printf '%s\n' "${RECENT[@]}")" --arg state "url=$URL | api=$API_OK $API_ERR | tunnel=$TUN_OK $TUN_ERR" \
+              --arg tunnel "$(tail_f "$TLOG" 25)" --arg tunnel_old "$(tail_f "$TLOG.old" 10)" --arg api "$(journalctl -u sho3eb-api -n 15 --no-pager 2>/dev/null)" \
+              --arg backups "$(ls -1t "$ROOT"/backups/*.dump 2>/dev/null | head -n 7 | xargs -r -n1 basename)" '{run:$run,state:$state,tunnel:$tunnel,tunnel_old:$tunnel_old,api:$api,backups:$backups}') ;;
+    reboot) res='"rebooting in 1 minute"' ;;
+    *) ok=false; res='"unknown command"' ;;
+  esac
+  [ -z "$res" ] && res='null'
+  main_rpc erp_server_cmd_done "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" --argjson id "$id" --argjson ok "$ok" --argjson v "$res" '{_code:$code,_secret:$sec,_id:$id,_ok:$ok,_result:{v:$v}}')" >/dev/null || log "cmd report error"
+  log "cmd $cmd ok=$ok"
+  [ "$cmd" = reboot ] && [ "$ok" = true ] && shutdown -r +1 'Sho3eb server restart requested from the admin panel'
+  if [ "$cmd" = update_runner ] && echo "$res" | grep -q 'updated to'; then exit 3; fi
+}
+
+beat() {
+  local mem disk dbb lb os cpu u specs cmds le
+  read -r _ mt _ _ _ _ ma <<< "$(free -b | awk '/^Mem:/{print}')"
+  read -r dt df <<< "$(df -B1 --output=size,avail / | tail -n 1)"
+  dbb=$(q "select pg_database_size('sho3eb')"); dbb=${dbb:-0}
+  lb=$(ls -1t "$ROOT"/backups/*.dump 2>/dev/null | head -n 1); [ -n "$lb" ] && lb=$(date -Iseconds -r "$lb" | cut -c1-19)
+  os=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")
+  cpu=$(lscpu 2>/dev/null | awk -F: '/Model name/{gsub(/^ +/,"",$2);print $2;exit}')
+  if [ -n "$LAST_ERR" ]; then le="$LAST_ERR"; elif [ "$API_OK" != true ]; then le="api: $API_ERR"; elif [ "$TUN_OK" != true ]; then le="link: $TUN_ERR"; else le=''; fi
+  specs=$(jq -nc --arg host "$(hostname)" --arg os "$os" --arg cpu "$cpu" --argjson cores "$(nproc)" \
+    --argjson ram "$(awk -v x="${mt:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" --argjson ramf "$(awk -v x="${ma:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" \
+    --argjson dt "$(awk -v x="${dt:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" --argjson df "$(awk -v x="${df:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" \
+    --argjson dbmb "$(awk -v x="$dbb" 'BEGIN{printf "%.1f",x/1048576}')" --arg boot "$(uptime -s | tr ' ' 'T')" --argjson port "${APIPORT:-3000}" \
+    --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson tun "$TUN_OK" --argjson rv "$RUNNER_VER" --argjson heals "$HEALS" --arg lh "$LAST_HEAL" --arg le "$le" \
+    --argjson tr "$TUN_RESTARTS" --arg mc "$MY_CODE" --arg st "$STARTED" --arg lb "${lb:-}" \
+    '{host:$host,os:$os,cpu:$cpu,cores:$cores,ram_gb:$ram,ram_free_gb:$ramf,disk_total_gb:$dt,disk_free_gb:$df,db_mb:$dbmb,boot:$boot,api:$api,api_port:$port,pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,runner:$rv,heals:$heals,last_heal:$lh,last_err:$le,tunnel_restarts:$tr,my_code:$mc,runner_started:$st,last_backup:$lb,platform:"linux"}')
+  u=''; [ "$TUN_OK" = true ] && u="$URL"
+  echo "$u" > "$ROOT/current-url.txt"
+  main_rpc erp_server_beat "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" --arg url "$u" --argjson specs "$specs" '{_code:$code,_secret:$sec,_url:$url,_specs:$specs}')" | grep -q '"ok"' || { LAST_ERR='heartbeat failed'; log 'error: heartbeat failed'; }
+  LAST_BEAT=$(now)
+  cmds=$(main_rpc erp_server_cmd_take "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" '{_code:$code,_secret:$sec}')")
+  if echo "$cmds" | jq -e 'type=="array"' >/dev/null 2>&1; then
+    while read -r one; do [ -n "$one" ] && run_cmd "$one"; done < <(echo "$cmds" | jq -c '.[]')
+  fi
+}
+
+log "runner v$RUNNER_VER started"
+while true; do
+  # 1) database
+  if pg_ok; then PG_OK=true; PG_FAIL=0; else PG_OK=false; PG_FAIL=$((PG_FAIL+1)); systemctl start postgresql; if [ $PG_FAIL -ge 3 ]; then start_db; heal 'database restarted'; PG_FAIL=0; fi; pg_ok && PG_OK=true; fi
+  # 2) local API
+  if api_ok "$API" API_ERR; then API_OK=true; API_FAIL=0
+  else API_OK=false; log "api check failed: $API_ERR"; API_FAIL=$((API_FAIL+1)); if [ $API_FAIL -ge 2 ]; then start_api; heal 'api restarted'; API_FAIL=0; api_ok "$API" API_ERR && API_OK=true; fi; fi
+  # 3) public link (Cloudflare tunnel)
+  if ! systemctl is-active --quiet sho3eb-tunnel; then start_tunnel 'service not running'; heal 'tunnel started'
+  else
+    u=$(tun_url); [ -n "$u" ] && URL="$u"
+    if [ -n "$URL" ] && api_ok "$URL" TUN_ERR; then TUN_OK=true; TUN_FAIL=0; LAST_ERR=''
+    else
+      TUN_OK=false; [ -z "$URL" ] && TUN_ERR='no public link in tunnel.log yet'
+      TUN_FAIL=$((TUN_FAIL+1)); log "public link check failed ($URL): $TUN_ERR"
+      age=$(( $(now) - TUN_START )); since=$(( $(now) - LAST_TUN_RESTART ))
+      if [ $TUN_RESTARTS -gt 8 ]; then wait=600; elif [ $TUN_RESTARTS -gt 4 ]; then wait=240; else wait=90; fi
+      if { tun_dead || { [ $TUN_FAIL -ge 3 ] && [ $age -gt 90 ]; }; } && [ $since -gt $wait ]; then
+        if net_ok; then if tun_dead; then start_tunnel 'tunnel expired on Cloudflare'; else start_tunnel 'public link not answering'; fi; heal 'tunnel replaced'
+        else LAST_ERR='no internet connection'; fi
+      fi
+    fi
+    if [ "$TUN_OK" = true ] && [ $(( $(now) - LAST_TUN_RESTART )) -gt 1800 ]; then TUN_RESTARTS=0; fi
+  fi
+  # 3b) configuration integrity (at start and every hour)
+  if [ "$PG_OK" = true ] && [ $(( $(now) - LAST_CFG )) -ge 3600 ]; then LAST_CFG=$(now); fix_config >/dev/null; fi
+  # 4) heartbeat + remote commands (every minute)
+  if [ $(( $(now) - LAST_BEAT )) -ge 55 ]; then beat; fi
+  # 5) daily backup + daily self-update check
+  d=$(date +%Y-%m-%d)
+  if [ "$d" != "$LAST_BACKUP_DAY" ] && [ "$(date +%-H)" -ge 2 ]; then ls "$ROOT"/backups/sho3eb-"$d"*.dump >/dev/null 2>&1 || backup >/dev/null; LAST_BACKUP_DAY="$d"; fi
+  if [ $(( $(now) - LAST_UPD )) -ge 86400 ]; then LAST_UPD=$(now); r=$(self_update); case "$r" in updated*) exit 3 ;; esac; fi
+  sleep 30
+done

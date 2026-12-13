@@ -1387,3 +1387,42 @@ begin
     'msgs',(select coalesce(jsonb_agg(e),'[]'::jsonb) from jsonb_array_elements(msgs) e where e->>'f'='s' and coalesce((e->>'at')::numeric,0)>since));
 end $$;
 grant execute on function erp_site_chat(uuid,text,jsonb) to anon, authenticated;
+
+-- CJ: delete a company's data copy in small batches (avoids "canceling statement due to statement timeout"). Safe to re-run
+create or replace function erp_srv_purge(_secret text,_company uuid,_limit int default 1000)
+returns json language plpgsql security definer as $$
+declare n int; sc text;
+begin
+  perform erp_srv_ok(_secret);
+  select server_code into sc from erp_companies where id=_company;
+  if coalesce(sc,'')<>'' and sc=coalesce(erp_my_code(),'S1') then raise exception 'ACTIVE_COPY'; end if;
+  delete from erp_docs where ctid = any(array(select ctid from erp_docs where company_id=_company limit greatest(1,least(coalesce(_limit,1000),5000))));
+  get diagnostics n = row_count;
+  if n=0 then delete from erp_sessions where company_id=_company; end if;
+  return json_build_object('deleted',n,'done',not exists(select 1 from erp_docs where company_id=_company));
+end $$;
+revoke execute on function erp_srv_purge(text,uuid,int) from public;
+grant execute on function erp_srv_purge(text,uuid,int) to anon, authenticated;
+select 'cj_ok' as status;
+
+-- CK: complete removal of a non-active company copy + 'compact' server command. Safe to re-run
+create or replace function erp_srv_purge(_secret text,_company uuid,_limit int default 1000)
+returns json language plpgsql security definer as $$
+declare n int; sc text; mc text := coalesce(erp_my_code(),'S1'); removed boolean := false;
+begin
+  perform erp_srv_ok(_secret);
+  select server_code into sc from erp_companies where id=_company;
+  if coalesce(sc,'')<>'' and sc=mc then raise exception 'ACTIVE_COPY'; end if;
+  delete from erp_docs where ctid = any(array(select ctid from erp_docs where company_id=_company limit greatest(1,least(coalesce(_limit,1000),5000))));
+  get diagnostics n = row_count;
+  if n=0 then
+    -- last step: sessions, users and (on a local server) the company row itself
+    delete from erp_sessions where company_id=_company;
+    -- on the main server (S1) the company row and its users are the registry (super list, owner) - keep them
+    if mc<>'S1' then delete from erp_users where company_id=_company and not coalesce(is_super,false); delete from erp_companies where id=_company; end if;
+    removed := true;
+  end if;
+  return json_build_object('deleted',n,'done',removed,'left',(select count(*) from erp_docs where company_id=_company));
+end $$;
+revoke execute on function erp_srv_purge(text,uuid,int) from public;
+grant execute on function erp_srv_purge(text,uuid,int) to anon, authenticated;

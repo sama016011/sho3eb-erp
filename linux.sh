@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# ============================================================
+# Sho3eb ERP - local server setup for Linux (Ubuntu / Debian, x64 or arm64)
+# Usage (in the server terminal):  curl -fsSL https://<site>/linux.sh | sudo bash -s <SETUP-CODE>
+# Installs: PostgreSQL (service) + PostgREST (API) + Cloudflare tunnel (HTTPS link) + self-healing runner.
+# Everything starts automatically with the machine. Safe to run again (repair / update).
+# ============================================================
+set -Eeuo pipefail
+MAIN_URL='https://ggkofxjfiijbdhqgelog.supabase.co'
+MAIN_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH'
+SITE='https://sama016011.github.io/sho3eb-erp/'
+ROOT=/opt/sho3eb
+APIPORT=3000
+PGRST_FALLBACK='https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz'
+TOKEN="${1:-${SHO3EB_CODE:-}}"
+
+G='\033[1;32m'; Y='\033[1;33m'; R='\033[1;31m'; C='\033[1;36m'; N='\033[0m'
+step() { echo; echo -e "${C}[$1/8] $2${N}"; }
+ok() { echo -e "   ${G}OK${N}  $1"; }
+fail() { echo; echo -e "${R}SETUP FAILED: $*${N}"; echo -e "${Y}Take a photo of this screen and send it for support. You can run the same command again after fixing.${N}"; exit 1; }
+trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
+
+echo -e "${Y}============================================${N}"
+echo -e "${Y} Sho3eb ERP Server Setup (Linux)${N}"
+echo -e "${Y}============================================${N}"
+[ "$(id -u)" -eq 0 ] || fail 'run it with sudo:  curl -fsSL '"$SITE"'linux.sh | sudo bash -s CODE'
+[ -n "$TOKEN" ] || fail 'the setup code is missing. Copy the full command from the admin panel.'
+command -v apt-get >/dev/null || fail 'this setup supports Ubuntu / Debian (apt).'
+
+# ---------- 1. tools + setup code ----------
+step 1 'Preparing tools and reading the setup code'
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq >/dev/null
+apt-get install -y -qq curl ca-certificates jq xz-utils postgresql >/dev/null
+CLAIM=$(curl -s -m 30 -X POST "$MAIN_URL/rest/v1/rpc/erp_setup_claim" -H "apikey: $MAIN_KEY" -H "Authorization: Bearer $MAIN_KEY" -H 'Content-Type: application/json' -d "{\"_tok\":\"$TOKEN\"}")
+CODE=$(echo "$CLAIM" | jq -r '.code // empty' 2>/dev/null || true); SECRET=$(echo "$CLAIM" | jq -r '.secret // empty' 2>/dev/null || true)
+[ -n "$CODE" ] && [ -n "$SECRET" ] || fail "the setup code $TOKEN is wrong or expired (valid 3 hours). Create a new one from the admin panel. ($CLAIM)"
+[[ "$CODE" =~ ^S[0-9]+$ ]] || fail "invalid server code: $CODE"
+mkdir -p "$ROOT/bin" "$ROOT/logs" "$ROOT/backups"
+OLD="$ROOT/config.json"; AUTHPASS=''
+[ -f "$OLD" ] && AUTHPASS=$(jq -r '.authPass // empty' "$OLD" 2>/dev/null || true)
+[ -n "$AUTHPASS" ] || AUTHPASS=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 28)
+ok "server $CODE"
+
+# ---------- 2. PostgreSQL ----------
+step 2 'PostgreSQL database'
+systemctl enable --now postgresql >/dev/null 2>&1 || true
+PGVER=$(ls /etc/postgresql | sort -V | tail -n 1)
+PGPORT=$(awk -F'[= ]+' '/^port/{print $2;exit}' "/etc/postgresql/$PGVER/main/postgresql.conf" 2>/dev/null || echo 5432); PGPORT=${PGPORT:-5432}
+for _ in $(seq 1 20); do runuser -u postgres -- pg_isready -p "$PGPORT" -q && break; sleep 1; done
+runuser -u postgres -- pg_isready -p "$PGPORT" -q || fail 'PostgreSQL did not start'
+ok "PostgreSQL $PGVER running on port $PGPORT"
+
+# ---------- 3. database + tables ----------
+step 3 'Creating database and tables'
+P() { runuser -u postgres -- psql -p "$PGPORT" -v ON_ERROR_STOP=1 -tAq "$@"; }
+[ "$(P -d postgres -c "select 1 from pg_database where datname='sho3eb'")" = 1 ] || P -d postgres -c 'create database sho3eb' >/dev/null
+P -d sho3eb -c "do \$x\$ begin if not exists (select 1 from pg_roles where rolname='anon') then create role anon nologin; end if; if not exists (select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if; if not exists (select 1 from pg_roles where rolname='authenticator') then create role authenticator login noinherit; end if; end \$x\$;" >/dev/null
+P -d sho3eb -c "alter role authenticator with login password '$AUTHPASS'" >/dev/null
+P -d sho3eb -c 'grant anon, authenticated to authenticator; grant usage on schema public to anon, authenticated;' >/dev/null
+curl -fsSL -m 120 "${SITE}server.sql?v=$(date +%s)" -o "$ROOT/server.sql"; chmod 644 "$ROOT/server.sql"
+P -d sho3eb -f "$ROOT/server.sql" >/dev/null 2>"$ROOT/logs/schema.err" || fail "schema error: $(tail -n 3 "$ROOT/logs/schema.err")"
+P -d sho3eb -c "insert into erp_srv_cfg(k,v) values('code','$CODE'),('secret','$SECRET') on conflict(k) do update set v=excluded.v" >/dev/null
+ok 'Database sho3eb is ready'
+
+# ---------- 4. PostgREST ----------
+step 4 'API service (PostgREST)'
+ARCH=$(uname -m)
+if [ ! -x "$ROOT/bin/postgrest" ]; then
+  want='linux-static-x86-64'; [ "$ARCH" = aarch64 ] && want='linux-static-aarch64'
+  U=$(curl -s -m 30 -H 'User-Agent: sho3eb-setup' https://api.github.com/repos/PostgREST/postgrest/releases/latest | jq -r --arg w "$want" '.assets[]?.browser_download_url | select(contains($w))' 2>/dev/null | head -n 1 || true)
+  [ -n "$U" ] || U="$PGRST_FALLBACK"
+  curl -fsSL -m 300 "$U" -o /tmp/pgrst.tar.xz
+  tar -xJf /tmp/pgrst.tar.xz -C "$ROOT/bin"; rm -f /tmp/pgrst.tar.xz; chmod 755 "$ROOT/bin/postgrest"
+fi
+cat > "$ROOT/postgrest.conf" <<EOF
+db-uri = "postgres://authenticator:$AUTHPASS@127.0.0.1:$PGPORT/sho3eb"
+db-schemas = "public"
+db-anon-role = "anon"
+db-pool = 10
+server-host = "127.0.0.1"
+server-port = $APIPORT
+EOF
+chmod 600 "$ROOT/postgrest.conf"
+ok "PostgREST $("$ROOT/bin/postgrest" --version 2>/dev/null | head -n 1 || echo installed)"
+
+# ---------- 5. Cloudflare tunnel ----------
+step 5 'Secure internet link (Cloudflare tunnel)'
+if [ ! -x "$ROOT/bin/cloudflared" ]; then
+  cf='cloudflared-linux-amd64'; [ "$ARCH" = aarch64 ] && cf='cloudflared-linux-arm64'
+  curl -fsSL -m 300 "https://github.com/cloudflare/cloudflared/releases/latest/download/$cf" -o "$ROOT/bin/cloudflared"; chmod 755 "$ROOT/bin/cloudflared"
+fi
+ok 'cloudflared installed'
+
+# ---------- 6. config + services ----------
+step 6 'Auto-start services, self-healing, heartbeat and daily backup'
+jq -n --arg code "$CODE" --arg secret "$SECRET" --arg main "$MAIN_URL" --arg key "$MAIN_KEY" --argjson pg "$PGPORT" --argjson api "$APIPORT" \
+  --arg sql "${SITE}server.sql" --arg run "${SITE}server-runner.sh" --arg ap "$AUTHPASS" \
+  '{code:$code,secret:$secret,main:$main,mainKey:$key,pgPort:$pg,apiPort:$api,sqlUrl:$sql,runnerUrl:$run,authPass:$ap,platform:"linux"}' > "$ROOT/config.json"
+chmod 600 "$ROOT/config.json"
+curl -fsSL -m 60 "${SITE}server-runner.sh?v=$(date +%s)" -o "$ROOT/runner.new.sh"
+head -n 3 "$ROOT/runner.new.sh" | grep -q 'RUNNER_VERSION' && bash -n "$ROOT/runner.new.sh" || fail 'could not download the server runner (server-runner.sh)'
+mv -f "$ROOT/runner.new.sh" "$ROOT/runner.sh"; chmod 755 "$ROOT/runner.sh"
+cat > /etc/systemd/system/sho3eb-api.service <<EOF
+[Unit]
+Description=Sho3eb ERP API (PostgREST)
+After=network-online.target postgresql.service
+Wants=network-online.target
+[Service]
+ExecStart=$ROOT/bin/postgrest $ROOT/postgrest.conf
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/sho3eb-tunnel.service <<EOF
+[Unit]
+Description=Sho3eb ERP internet link (Cloudflare quick tunnel)
+After=network-online.target sho3eb-api.service
+Wants=network-online.target
+[Service]
+ExecStart=$ROOT/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:$APIPORT --logfile $ROOT/logs/tunnel.log
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/sho3eb-runner.service <<EOF
+[Unit]
+Description=Sho3eb ERP server runner (self-healing, heartbeat, backup, remote maintenance)
+After=network-online.target sho3eb-api.service
+Wants=network-online.target
+[Service]
+ExecStart=/bin/bash $ROOT/runner.sh
+Restart=always
+RestartSec=20
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable sho3eb-api sho3eb-tunnel sho3eb-runner >/dev/null 2>&1
+systemctl restart sho3eb-api; sleep 3
+rm -f "$ROOT/logs/tunnel.log"; systemctl restart sho3eb-tunnel
+systemctl restart sho3eb-runner
+ok 'Services registered (start with the machine)'
+
+# ---------- 7. keep running ----------
+step 7 'Power settings (no sleep)'
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+ok 'Sleep disabled'
+
+# ---------- 8. verify ----------
+step 8 'Checking the server'
+API_OK=false
+for _ in $(seq 1 30); do h=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$APIPORT/" || true); if [ "${h:-000}" -ge 200 ] 2>/dev/null && [ "$h" -lt 500 ]; then API_OK=true; break; fi; sleep 2; done
+[ "$API_OK" = true ] || fail "the API did not start: $(journalctl -u sho3eb-api -n 5 --no-pager | tail -n 3)"
+ok 'API answers locally'
+URL=''
+for _ in $(seq 1 40); do URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$ROOT/logs/tunnel.log" 2>/dev/null | tail -n 1 || true); [ -n "$URL" ] && break; sleep 3; done
+[ -n "$URL" ] && ok "Internet link: $URL" || echo -e "   ${Y}The internet link is still starting - the runner will finish it automatically.${N}"
+trap - ERR
+echo
+echo -e "${G}============================================${N}"
+echo -e "${G} DONE. Server $CODE is installed and running.${N}"
+echo -e "${G} It appears as connected in the admin panel within 1-2 minutes.${N}"
+echo -e "${G}============================================${N}"
