@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ============================================================
 # Sho3eb ERP - local server setup for Linux (Ubuntu / Debian, x64 or arm64)
-# Usage (in the server terminal):  curl -fsSL https://<site>/linux.sh | sudo bash -s <SETUP-CODE>
+# Usage: sudo bash Sho3eb-Server-Setup-S<n>.sh   (file downloaded from the admin panel)
+#    or: curl -fsSL https://<site>/linux.sh | sudo bash -s <SETUP-CODE>
 # Installs: PostgreSQL (service) + PostgREST (API) + Cloudflare tunnel (HTTPS link) + self-healing runner.
 # Everything starts automatically with the machine. Safe to run again (repair / update).
 # ============================================================
@@ -13,6 +14,9 @@ ROOT=/opt/sho3eb
 APIPORT=3000
 PGRST_FALLBACK='https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz'
 TOKEN="${1:-${SHO3EB_CODE:-}}"
+# filled in when the file is downloaded from the admin panel (then no setup code is needed)
+PRESET_CODE='{{CODE}}'
+PRESET_SECRET='{{SECRET}}'
 
 G='\033[1;32m'; Y='\033[1;33m'; R='\033[1;31m'; C='\033[1;36m'; N='\033[0m'
 step() { echo; echo -e "${C}[$1/8] $2${N}"; }
@@ -23,8 +27,8 @@ trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
 echo -e "${Y}============================================${N}"
 echo -e "${Y} Sho3eb ERP Server Setup (Linux)${N}"
 echo -e "${Y}============================================${N}"
-[ "$(id -u)" -eq 0 ] || fail 'run it with sudo:  curl -fsSL '"$SITE"'linux.sh | sudo bash -s CODE'
-[ -n "$TOKEN" ] || fail 'the setup code is missing. Copy the full command from the admin panel.'
+[ "$(id -u)" -eq 0 ] || fail "run it with sudo:  sudo bash $0  (or: curl -fsSL ${SITE}linux.sh | sudo bash -s CODE)"
+if [[ "$PRESET_CODE" =~ ^S[0-9]+$ ]]; then TOKEN=''; else [ -n "$TOKEN" ] || fail 'the setup code is missing. Copy the full command from the admin panel.'; fi
 command -v apt-get >/dev/null || fail 'this setup supports Ubuntu / Debian (apt).'
 
 # ---------- 1. tools + setup code ----------
@@ -32,9 +36,12 @@ step 1 'Preparing tools and reading the setup code'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
 apt-get install -y -qq curl ca-certificates jq xz-utils postgresql >/dev/null
+if [ -z "$TOKEN" ]; then CODE="$PRESET_CODE"; SECRET="$PRESET_SECRET"
+else
 CLAIM=$(curl -s -m 30 -X POST "$MAIN_URL/rest/v1/rpc/erp_setup_claim" -H "apikey: $MAIN_KEY" -H "Authorization: Bearer $MAIN_KEY" -H 'Content-Type: application/json' -d "{\"_tok\":\"$TOKEN\"}")
 CODE=$(echo "$CLAIM" | jq -r '.code // empty' 2>/dev/null || true); SECRET=$(echo "$CLAIM" | jq -r '.secret // empty' 2>/dev/null || true)
 [ -n "$CODE" ] && [ -n "$SECRET" ] || fail "the setup code $TOKEN is wrong or expired (valid 3 hours). Create a new one from the admin panel. ($CLAIM)"
+fi
 [[ "$CODE" =~ ^S[0-9]+$ ]] || fail "invalid server code: $CODE"
 mkdir -p "$ROOT/bin" "$ROOT/logs" "$ROOT/backups"
 OLD="$ROOT/config.json"; AUTHPASS=''
