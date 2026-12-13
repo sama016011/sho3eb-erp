@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 4
+# RUNNER_VERSION: 5
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 4
+$RunnerVer = 5
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -16,7 +16,7 @@ $env:PGOPTIONS = '-c client_min_messages=warning'
 $tlog = "$Root\logs\tunnel.log"
 $api = 'http://127.0.0.1:' + $cfg.apiPort
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; started = (Get-Date) }
+$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date) }
 
 $script:Recent = New-Object System.Collections.Generic.List[string]
 function Log($t) {
@@ -73,6 +73,23 @@ function StartTunnel($why) {
   for ($i = 0; $i -lt 25; $i++) { Start-Sleep 3; $u = TunUrl; if ($u) { $S.url = $u; break } }
   if ($S.url) { Start-Sleep 6; $S.tunOk = ApiOk $S.url 'tun'; Log ('tunnel: new link ' + $S.url + ' ok=' + $S.tunOk) }
 }
+function Q($sql) { $o = & "$Root\pgsql\bin\psql.exe" -h 127.0.0.1 -p $cfg.pgPort -U postgres -d sho3eb -t -A -q -c $sql 2>&1; return ((($o | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()) }
+# the database must know which server it is (erp_srv_cfg) - a wrong code makes every login answer "MOVED"
+function FixConfig {
+  $res = @()
+  $want = ('' + $cfg.code); $sec = ('' + $cfg.secret)
+  if ($want -notmatch '^S\d+$') { return 'config.json has an invalid code: ' + $want }
+  $cur = Q "select coalesce((select v from erp_srv_cfg where k='code'),'')"
+  $curSec = Q "select coalesce((select v from erp_srv_cfg where k='secret'),'')"
+  if ($cur -ne $want) { Q ("insert into erp_srv_cfg(k,v) values('code','" + $want + "') on conflict(k) do update set v=excluded.v") | Out-Null; $res += ('server code fixed: ' + $cur + ' -> ' + $want); Log ('config: server code fixed ' + $cur + ' -> ' + $want); Heal 'server code fixed' }
+  if ($curSec -ne $sec) { Q ("insert into erp_srv_cfg(k,v) values('secret','" + $sec.Replace("'", "''") + "') on conflict(k) do update set v=excluded.v") | Out-Null; $res += 'server secret fixed'; Log 'config: server secret fixed'; Heal 'server secret fixed' }
+  $S.myCode = Q "select coalesce((select v from erp_srv_cfg where k='code'),'')"
+  $stuck = Q "select count(*) from erp_companies where server_code='MOVING'"
+  if ($res.Count -eq 0) { $res += ('server code and secret are correct (' + $S.myCode + ')') }
+  $res += ('companies stuck in MOVING: ' + $stuck)
+  $res += ('companies: ' + (Q "select string_agg(name || ' [' || coalesce(server_code,'-') || '] ' || (select count(*) from erp_docs d where d.company_id=c.id), ' | ') from erp_companies c"))
+  return ($res -join "`n")
+}
 function Heal($what) { $S.heals++; $S.lastHeal = (Get-Date).ToString('s') + ' ' + $what }
 function Backup {
   $d = (Get-Date).ToString('yyyy-MM-dd_HHmm')
@@ -118,6 +135,7 @@ function RunCmd($c) {
       'backup' { $res = Backup }
       'update_db' { $res = UpdateDb }
       'update_runner' { $res = SelfUpdate $true }
+      'fix_config' { $res = FixConfig }
       'logs' { $res = @{ run = ($script:Recent -join "`n"); state = ('url=' + $S.url + ' | api=' + $S.apiOk + ' ' + $S['apiErr'] + ' | tunnel=' + $S.tunOk + ' ' + $S['tunErr']); tunnel = (Tail $tlog 25); tunnel_old = (Tail "$tlog.old" 10); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
       'reboot' { $res = 'rebooting in 20 seconds' }
       default { $ok = $false; $res = 'unknown command' }
@@ -141,7 +159,7 @@ function Beat {
     disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
     db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = $S.apiOk; api_port = $cfg.apiPort
     pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; heals = $S.heals; last_heal = $S.lastHeal; last_err = $(if ($S.lastErr) { $S.lastErr } elseif (-not $S.apiOk) { 'api: ' + $S['apiErr'] } elseif (-not $S.tunOk) { 'link: ' + $S['tunErr'] } else { '' })
-    tunnel_restarts = $S.tunRestarts; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
+    tunnel_restarts = $S.tunRestarts; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
   }
   $u = $(if ($S.tunOk) { $S.url } else { '' })
   Set-Content -Path "$Root\current-url.txt" -Value $u
@@ -182,6 +200,8 @@ while ($true) {
       }
       if ($S.tunOk -and ((Get-Date) - $S.lastTunRestart).TotalMinutes -gt 30) { $S.tunRestarts = 0 }
     }
+    # 3b) configuration integrity (at start and every hour)
+    if ($S.pgOk -and ((Get-Date) - $S.lastCfgChk).TotalMinutes -ge 60) { $S.lastCfgChk = Get-Date; try { FixConfig | Out-Null } catch { Log ('config check error: ' + $_) } }
     # 4) heartbeat + remote commands (every minute)
     if (((Get-Date) - $S.lastBeat).TotalSeconds -ge 55) { try { Beat } catch { $S.lastErr = ('heartbeat: ' + $_); Log ('error: heartbeat ' + $_) } }
     # 5) daily backup + daily self-update check

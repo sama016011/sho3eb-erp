@@ -40,6 +40,7 @@ Write-Host '==============================================' -ForegroundColor Yel
 try {
   # ---------- 1. folders + config ----------
   Step 1 'Preparing folders and configuration'
+  if ($Code -notmatch '^S\d+$') { throw ('Invalid server code: ' + $Code) }
   New-Item -ItemType Directory -Force -Path $Root, "$Root\bin", "$Root\backups", "$Root\logs" | Out-Null
   $cfgFile = "$Root\config.json"
   $cfg = $null
@@ -83,9 +84,9 @@ try {
   function Psql($db, $sql) {
     $ErrorActionPreference = 'Continue'
     $out = & "$pgBin\psql.exe" -h 127.0.0.1 -p $PgPort -U postgres -d $db -v ON_ERROR_STOP=1 -q -t -A -c $sql 2>&1
-    $code = $LASTEXITCODE
+    $exitCode = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    if ($code -ne 0) { throw ('Database error: ' + ($out | Out-String)) }
+    if ($exitCode -ne 0) { throw ('Database error: ' + ($out | Out-String)) }
     return (($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()
   }
 
@@ -99,9 +100,9 @@ try {
   Invoke-WebRequest -Uri ($SqlUrl + '?v=' + [DateTime]::Now.Ticks) -OutFile $sqlFile -UseBasicParsing
   $ErrorActionPreference = 'Continue'
   $out = & "$pgBin\psql.exe" -h 127.0.0.1 -p $PgPort -U postgres -d sho3eb -v ON_ERROR_STOP=1 -q -f $sqlFile 2>&1
-  $code = $LASTEXITCODE
+  $sqlExit = $LASTEXITCODE
   $ErrorActionPreference = 'Stop'
-  if ($code -ne 0) { throw ('Schema error: ' + ($out | Out-String)) }
+  if ($sqlExit -ne 0) { throw ('Schema error: ' + ($out | Out-String)) }
   Psql 'sho3eb' ("insert into erp_srv_cfg(k,v) values('code','" + $Code + "'),('secret','" + $Secret + "') on conflict(k) do update set v=excluded.v") | Out-Null
   Ok 'Database sho3eb is ready'
 
