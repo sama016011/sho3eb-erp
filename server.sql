@@ -1353,3 +1353,37 @@ end $$;
 grant execute on function erp_portal(uuid,text,text,jsonb) to anon, authenticated;
 revoke execute on function erp_portal_party(uuid,text) from public, anon, authenticated;
 revoke execute on function erp_portal_cfg(uuid) from public, anon, authenticated;
+
+-- ===== CD: website customer chat (site assistant + staff handover). Safe to re-run =====
+create or replace function erp_site_chat(_company uuid,_sid text,_p jsonb) returns json language plpgsql security definer as $$
+declare d jsonb; msgs jsonb; x jsonb; n int := 0; nc int := 0; m text := null; now_ms numeric := extract(epoch from now())*1000; since numeric := coalesce((_p->>'since')::numeric,0);
+begin
+  if erp_site_ok(_company,null) is null then raise exception 'SITE_CLOSED'; end if;
+  if coalesce(_sid,'') !~ '^[A-Za-z0-9_-]{12,64}$' then raise exception 'BAD_SID'; end if;
+  if coalesce(_p->>'tok','')<>'' then begin m := erp_site_auth(_company,_p->>'tok'); exception when others then m := null; end; end if;
+  d := erp_site_doc(_company,'webchat',_sid);
+  if d is null then
+    if jsonb_array_length(coalesce(_p->'add','[]'::jsonb))=0 then return json_build_object('mode','bot','msgs','[]'::json); end if;
+    d := jsonb_build_object('sid',_sid,'at',now_ms,'msgs','[]'::jsonb,'mode','bot','unread',0);
+  end if;
+  msgs := coalesce(d->'msgs','[]'::jsonb);
+  for x in select * from jsonb_array_elements(coalesce(_p->'add','[]'::jsonb)) loop
+    n := n+1; exit when n>3;
+    if coalesce(x->>'f','') not in ('c','b') or coalesce(x->>'t','')='' then continue; end if;
+    if x->>'f'='c' then nc := nc+1; end if;
+    msgs := msgs || jsonb_build_array(jsonb_build_object('f',x->>'f','t',left(x->>'t',1500),'at',now_ms));
+  end loop;
+  if n>0 then
+    if jsonb_array_length(msgs)>200 then msgs := (select jsonb_agg(e order by i) from (select e,i from jsonb_array_elements(msgs) with ordinality t(e,i) order by i desc limit 200) z); end if;
+    d := d || jsonb_build_object('msgs',msgs,'last',now_ms,'unread',coalesce((d->>'unread')::int,0)+nc);
+    if coalesce(_p->>'need','')='true' then d := d || jsonb_build_object('need',true,'mode',case when d->>'mode'='closed' then 'bot' else coalesce(d->>'mode','bot') end); end if;
+    if d->>'mode'='closed' and nc>0 then d := d || jsonb_build_object('mode','bot'); end if;
+    if m is not null then d := d || jsonb_build_object('cust',m,'contact',m); end if;
+    if coalesce(_p->>'name','')<>'' then d := d || jsonb_build_object('name',left(_p->>'name',60)); end if;
+    if coalesce(_p->>'contact','')<>'' and m is null then d := d || jsonb_build_object('contact',left(_p->>'contact',40)); end if;
+    perform erp_site_put(_company,'webchat',_sid,d);
+  end if;
+  return json_build_object('mode',coalesce(d->>'mode','bot'),'staff',d->>'staff',
+    'msgs',(select coalesce(jsonb_agg(e),'[]'::jsonb) from jsonb_array_elements(msgs) e where e->>'f'='s' and coalesce((e->>'at')::numeric,0)>since));
+end $$;
+grant execute on function erp_site_chat(uuid,text,jsonb) to anon, authenticated;
