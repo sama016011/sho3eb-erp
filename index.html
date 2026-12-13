@@ -184,7 +184,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.13-CN';
+const BUILD='2026.12.13-CO';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -591,7 +591,7 @@ async function scLoadServers(quiet){
  const sp=x=>{const p=x.specs||{};if(!p||!Object.keys(p).length)return '<span class="muted">—</span>';
   return `<div style="font-size:11px;line-height:1.6">${p.host?('💻 '+esc(p.host)+'<br>'):''}${p.os?esc(p.os)+'<br>':''}${p.cpu?('⚙️ '+esc(p.cpu)+(p.cores?(' ('+p.cores+' نواة)'):'')+'<br>'):''}${p.ram_gb?('🧠 ذاكرة '+p.ram_gb+' GB'+(p.ram_free_gb!=null?(' (متاح '+p.ram_free_gb+')'):'')+'<br>'):''}${p.disk_total_gb?('💽 القرص '+p.disk_total_gb+' GB — متاح '+p.disk_free_gb+' GB<br>'):''}${p.db_mb!=null?('🗄️ حجم البيانات '+p.db_mb+' MB'):''}</div>`;};
  $('#sv_list').innerHTML=svOverview()+`<div class="bar" style="justify-content:space-between"><b>🖥️ السيرفرات (${SERVERS.length})</b>
-  <div class="bar"><button class="btn r" onclick="svDiag()">🩺 التشخيص والإصلاح</button><button class="btn g" onclick="svSetupThis()">🖥️ تجهيز هذا الجهاز كسيرفر</button><button class="btn o" onclick="svAddLinux()">🐧 إضافة سيرفر Linux</button><button class="btn o" onclick="svEdit()">➕ إضافة سيرفر يدويًا</button><button class="btn o s" title="تحديث" onclick="scLoadAll()">🔄</button></div></div>
+  <div class="bar"><button class="btn r" onclick="svDiag()">🩺 التشخيص والإصلاح</button><button class="btn g" onclick="svSetupThis()">🖥️ تجهيز هذا الجهاز كسيرفر</button><button class="btn o" onclick="svAddLinux()">🐧 إضافة سيرفر Linux</button><button class="btn o" onclick="svGuide('pick')">📘 دليل السيرفرات</button><button class="btn o" onclick="svEdit()">➕ إضافة سيرفر يدويًا</button><button class="btn o s" title="تحديث" onclick="scLoadAll()">🔄</button></div></div>
   <div style="overflow:auto;margin-top:6px"><table class="nowrap"><tr><th>الكود</th><th>الاسم</th><th>النوع / الدور</th><th>الحالة</th><th>📊 البيانات المستخدمة</th><th>المواصفات</th><th>الشركات</th><th></th></tr>
   ${SERVERS.map(x=>`<tr><td><b>${esc(x.code)}</b></td><td><b>${esc(x.name)}</b>${x.note?`<div class="muted" style="font-size:11px">${esc(x.note)}</div>`:''}${x.url&&x.code!='S1'?`<div class="muted" style="font-size:10px;direction:ltr;text-align:left">${esc(x.url)}</div>`:''}</td>
    <td>${x.kind=='supabase'?'☁️ سحابي':'🏠 جهاز خاص'}<div class="muted" style="font-size:11px">${svRole(x)}</div></td>
@@ -6256,6 +6256,62 @@ async function scRestore(){const f=$('#rs_file')&&$('#rs_file').files[0];const t
   try{await rpc('erp_company_archive_restored',{_token:ST.token,_id:id,_to:T.code});}catch(e){}
   closeM();alertBox('✅ استُعيدت الشركة «'+c.name+'» على '+T.name+' ('+chk+' سجل) — رابطها: '+c.link);scLoadAll();
  }catch(e){closeM();alertBox('❌ لم تكتمل الاستعادة: '+e.message+'\nيمكن إعادة المحاولة بنفس الملف (لا تتكرر البيانات).');scLoadAll();}}
+// ============================ CO: إضافة سيرفر Linux تلقائيًا (رقم إقران) + دليل السيرفرات ============================
+function svLinuxCmd(){const b=svSiteBase().replace(/^https?:\/\//,'');return {wget:'wget -qO- '+b+'i | sudo bash',curl:'curl -fsSL '+b+'i | sudo bash'};}
+function svCodeBox(t){return `<div class="card" style="direction:ltr;text-align:left;font-family:monospace;font-size:15px;word-break:break-all;background:#0f172a;color:#e2e8f0;user-select:all;margin:4px 0">${esc(t)}</div>`;}
+svAddLinux=async function(){svPairDlg();};
+async function svPairDlg(){const C=svLinuxCmd();
+ openM(`<h3>🐧 إضافة سيرفر Linux — تلقائيًا</h3>
+  <div class="grid3" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+   <div class="card" style="margin:0"><b>1️⃣ على جهاز Linux</b><div class="muted" style="font-size:12px;margin:4px 0">افتح الطرفية (Terminal — Ctrl+Alt+T) واكتب أمرًا واحدًا — نفس الأمر لكل السيرفرات، بلا أكواد:</div>${svCodeBox(C.wget)}<div class="muted" style="font-size:11px">أو إن لم يوجد wget: <span style="direction:ltr;display:inline-block;font-family:monospace">${esc(C.curl)}</span></div></div>
+   <div class="card" style="margin:0"><b>2️⃣ يظهر على شاشته رقم من 6 خانات</b><div class="muted" style="font-size:12px;margin:4px 0">يظهر هنا تلقائيًا أيضًا مع اسم الجهاز ونظامه — اضغط «✅ اعتماد»، أو اكتب الرقم:</div>
+    <div class="bar"><input id="pr_num" placeholder="123 456" inputmode="numeric" style="font-family:monospace;font-size:18px;letter-spacing:3px;width:140px;direction:ltr"><button class="btn g" onclick="svPairApprove($('#pr_num').value)">✅ اعتماد</button></div></div>
+   <div class="card" style="margin:0"><b>3️⃣ يكمل التثبيت وحده</b><div class="muted" style="font-size:12px;margin:4px 0">قاعدة البيانات + خدمة الربط + رابط الإنترنت + الإصلاح الذاتي والنسخ الاحتياطي، ويعمل تلقائيًا مع كل تشغيل للجهاز (3-10 دقائق).</div></div></div>
+  <b style="display:block;margin-top:10px">📡 أجهزة تنتظر الاعتماد</b><div id="pr_list" style="margin-top:6px"><p class="muted">⏳</p></div>
+  <details style="margin-top:10px"><summary class="muted">طرق أخرى</summary><div class="bar" style="flex-wrap:wrap;margin-top:6px"><button class="btn o s" onclick="svAddLinuxFile()">⬇️ ملف تجهيز جاهز لسيرفر جديد</button><button class="btn o s" onclick="svGuide('linux')">📘 الشرح الكامل خطوة بخطوة</button></div></details>
+  <div class="bar" style="margin-top:10px"><button class="btn o" onclick="svGuide('linux')">📘 دليل السيرفرات</button><button class="btn o" onclick="closeM();clearInterval(window._prT)">إغلاق</button></div>`,'wide');
+ clearInterval(window._prT);await svPairRefresh();window._prT=setInterval(()=>{if(!$('#pr_list'))return clearInterval(window._prT);svPairRefresh();},5000);}
+async function svPairRefresh(){const box=$('#pr_list');if(!box)return;let L=[];try{L=await rpc('erp_pair_list',{_token:ST.token})||[];}catch(e){box.innerHTML=`<p class="low">${/erp_pair_list|Could not find|404/.test(e.message)?'شغّل ملف update-CO.sql على السيرفر الرئيسي أولًا':esc(e.message)}</p>`;return;}
+ await scLoadServers(true);const now=Date.now();
+ const rows=L.filter(r=>!r.rejected&&(r.server_code||new Date(r.expires_at)>now)).map(r=>{const sv=r.server_code&&svByCode(r.server_code);const pr=String(r.pair||'');
+  const st=r.server_code?(sv&&sv.online?'<b class="ok">✅ متصل ويعمل</b>':r.delivered_at?'⚙️ يتم التثبيت الآن…':'⏳ اعتُمد — بانتظار الجهاز'):'<span class="low">بانتظار اعتمادك</span>';
+  return `<tr><td style="font-family:monospace;font-size:18px;letter-spacing:2px;direction:ltr">${esc(pr.slice(0,3)+' '+pr.slice(3))}</td><td><b>${esc(r.host||'—')}</b><div class="muted" style="font-size:11px">${esc(r.os||'')}</div></td><td style="font-size:12px">${agoAr(r.created_at)}</td><td>${st}${r.server_code?` <span class="muted">(${esc(r.server_code)})</span>`:''}</td>
+   <td style="white-space:nowrap">${r.server_code?'':`<button class="btn g s" onclick="svPairApprove('${esc(pr)}','${esc(r.host||'')}')">✅ اعتماد</button> <button class="btn o s" onclick="svPairReject('${esc(r.id)}')">✖️</button>`}</td></tr>`;});
+ box.innerHTML=rows.length?`<div style="overflow:auto"><table><tr><th>الرقم</th><th>الجهاز</th><th>منذ</th><th>الحالة</th><th></th></tr>${rows.join('')}</table></div>`:'<p class="muted">لا توجد أجهزة الآن — شغّل الأمر على جهاز Linux وسيظهر هنا خلال ثوانٍ.</p>';}
+async function svPairApprove(num,host){const p=String(num||'').replace(/\D/g,'');if(p.length!=6)return toast('اكتب الرقم المكوّن من 6 خانات كما يظهر على شاشة السيرفر');
+ const nm=prompt('اسم هذا السيرفر:','سيرفر Linux — '+(host||p));if(nm===null)return;
+ try{const r=await rpc('erp_pair_approve',{_token:ST.token,_pair:p,_name:nm.trim()});toast('✅ اعتُمد '+r.code+' — يكمل التثبيت الآن على الجهاز');if($('#pr_num'))$('#pr_num').value='';await scLoadServers(true);svPairRefresh();}
+ catch(e){toast(/PAIR_NOT_FOUND/.test((e.raw||'')+e.message)?'الرقم غير صحيح أو انتهت صلاحيته (30 دقيقة) — أعد تشغيل الأمر على الجهاز':e.message);}}
+async function svPairReject(id){if(!confirm('رفض هذا الجهاز؟'))return;try{await rpc('erp_pair_reject',{_token:ST.token,_id:id});svPairRefresh();}catch(e){toast(e.message);}}
+async function svAddLinuxFile(){const nm=prompt('اسم سيرفر Linux:','سيرفر Linux — '+new Date().toLocaleDateString(LOC()));if(!nm)return;
+ try{const r=await rpc('erp_server_save',{_token:ST.token,_code:null,_name:nm.trim(),_kind:'local',_url:'',_key:'',_note:'Linux'});await scLoadServers();await svDownloadLinux(r.code);svLinuxFileDlg(r.code);}catch(e){toast(e.message);}}
+// ---- دليل السيرفرات ----
+function svGuide(open){const C=svLinuxCmd();const S=(id,t,b)=>`<details ${open==id?'open':''} class="card" style="margin:6px 0"><summary style="cursor:pointer;font-weight:700">${t}</summary><div style="line-height:2;margin-top:6px">${b}</div></details>`;
+ openM(`<h3>📘 دليل السيرفرات — الإعداد والترتيب والصيانة</h3>
+ ${S('pick','🧭 أي سيرفر أختار؟',`<table><tr><th>النوع</th><th>متى يناسب</th><th>ملاحظات</th></tr>
+  <tr><td>☁️ السحابي (S1)</td><td>الشركات الصغيرة والبداية</td><td>دائم التشغيل بلا صيانة، المساحة المجانية 500 MB لكل السيرفر.</td></tr>
+  <tr><td>🪟 جهاز Windows</td><td>شركة كبيرة لديها جهاز مكتب يعمل باستمرار</td><td>برنامج تجهيز بنقرة واحدة. يجب أن يبقى الجهاز شغّالًا ومتصلًا.</td></tr>
+  <tr><td>🐧 جهاز Linux</td><td><b>الأفضل لسيرفر مخصص</b>: أخف وأسرع وأكثر استقرارًا، ويعمل سنوات بلا إعادة تشغيل</td><td>جهاز قديم أو صغير يكفي (4 GB ذاكرة، 64 GB قرص)، أو سيرفر سحابي مستأجر.</td></tr></table>
+  <p class="muted" style="font-size:12px">• سيرفر واحد لكل جهاز — سيرفران على نفس الجهاز لا يزيدان الأمان ويتقاسمان موارده.<br>• للحماية الحقيقية ضع الشركات الكبيرة على أجهزة مختلفة، ويبقى السحابي احتياطًا.</p>`)}
+ ${S('linux','🐧 إضافة سيرفر Linux (تلقائي — رقم إقران)',`<ol style="padding-right:18px;margin:0">
+  <li>على جهاز Linux (Ubuntu 22.04 / 24.04 أو Debian 12) افتح الطرفية: <b>Ctrl+Alt+T</b> — أو سجّل الدخول مباشرة إن كان بلا واجهة.</li>
+  <li>اكتب الأمر (نفس الأمر لكل الأجهزة):${svCodeBox(C.wget)}<span class="muted" style="font-size:12px">اكتب كلمة مرور المستخدم إن طُلبت (لا تظهر أحرف أثناء الكتابة — طبيعي).</span></li>
+  <li>يظهر على الشاشة <b>رقم إقران من 6 خانات</b>.</li>
+  <li>هنا في البرنامج: السيرفرات ← <b>🐧 إضافة سيرفر Linux</b> ← يظهر الجهاز في «أجهزة تنتظر الاعتماد» ← <b>✅ اعتماد</b>.</li>
+  <li>يكمل الجهاز التثبيت وحده ويظهر «✅ متصل» خلال دقائق، ثم انقل إليه أي شركة من زر 🖥️.</li></ol>
+  <p class="muted" style="font-size:12px">الرقم صالح 30 دقيقة ولا يحتوي أي سرّ — السرّ يُسلَّم للجهاز مباشرة بعد اعتمادك فقط. إعادة تشغيل نفس الأمر لاحقًا تُصلح السيرفر وتحدّثه.</p>`)}
+ ${S('tolinux','💿 تحويل جهاز إلى Linux (تثبيت Ubuntu Server)',`<p class="low" style="margin:0">⚠️ التثبيت يمسح كل ما على قرص الجهاز — انسخ ملفاتك أولًا، ولا تستخدم جهازًا عليه سيرفر يعمل الآن.</p><ol style="padding-right:18px;margin:6px 0">
+  <li><b>نزّل Ubuntu Server 24.04 LTS</b> (مدعوم حتى 2029) من موقع ubuntu.com ← Download ← Ubuntu Server (ملف ISO نحو 2.5 GB).</li>
+  <li><b>جهّز فلاشة USB</b> (8 GB فأكثر) من أي جهاز Windows باستخدام برنامج <b>Rufus</b> (مجاني من rufus.ie): اختر الفلاشة ← SELECT ملف ISO ← START. هذه الخطوة الوحيدة التي تحتاج برنامجًا خارجيًا.</li>
+  <li><b>شغّل الجهاز من الفلاشة</b>: أدخلها ثم شغّل الجهاز واضغط مفتاح قائمة الإقلاع فورًا (غالبًا <b>F12</b> أو F10 أو Esc أو F2 حسب الشركة) واختر USB.</li>
+  <li><b>خطوات التثبيت</b>: Language: English ← Keyboard: English ← Ubuntu Server ← الشبكة تلقائي (أو اختر شبكة الواي فاي) ← Storage: <b>Use an entire disk</b> ← اكتب اسمك واسم الجهاز واسم مستخدم وكلمة مرور (احفظهما) ← فعّل <b>Install OpenSSH server</b> (للإدارة عن بُعد) ← لا تختر أي برامج إضافية ← Install.</li>
+  <li>عند ظهور <b>Reboot Now</b> اضغطه وأخرج الفلاشة، ثم سجّل الدخول باسم المستخدم وكلمة المرور.</li>
+  <li>اكتب أمر الإضافة من القسم السابق واعتمد الرقم — انتهى.</li></ol>
+  <p class="muted" style="font-size:12px"><b>نصائح لجهاز يعمل كسيرفر:</b> من إعدادات BIOS فعّل <b>Restore on AC Power Loss = Power On</b> ليعمل وحده بعد انقطاع الكهرباء • استخدم كابل شبكة بدل الواي فاي إن أمكن • جهاز UPS صغير يحميه من الانقطاعات • في اللابتوب: إغلاق الغطاء لا يوقف السيرفر (يضبطه التثبيت تلقائيًا).<br><b>بديل بلا جهاز:</b> استأجر سيرفرًا سحابيًا بنظام Ubuntu 24.04 (من 4 إلى 6 دولار شهريًا لدى أي مزود) وادخل له من متصفح المزود (Console) ونفّذ نفس الأمر.</p>`)}
+ ${S('win','🪟 إضافة سيرفر Windows',`<ol style="padding-right:18px;margin:0"><li>على الجهاز نفسه افتح البرنامج بحساب المشرف ← السيرفرات ← <b>🖥️ تجهيز هذا الجهاز كسيرفر</b>.</li><li>افتح الملف الذي نزل (Sho3eb-Server-Setup-S#.cmd) ووافق على صلاحية المسؤول.</li><li>إن اعترض برنامج الحماية: أضف المجلد C:\\Sho3ebServer للاستثناءات ثم أعد تشغيل الملف.</li></ol>`)}
+ ${S('arrange','🗂️ ترتيب الشركات على السيرفرات',`<ol style="padding-right:18px;margin:0"><li>أضف السيرفر وانتظر «✅ متصل».</li><li>من قائمة الشركات اضغط 🖥️ للشركة ← اختر السيرفر ← بدء النقل (فحص قبل البدء، استئناف عند الانقطاع، تحقق قبل التفعيل، وإرجاع تلقائي عند الفشل).</li><li>بعد النجاح احذف النسخة القديمة من جدول «أماكن وجود بيانات الشركة» لتوفير المساحة.</li><li>لإيقاف شركة نهائيًا: 🗑️ (ينزل نسخة احتياطية كاملة أولًا، ويمكن استعادتها من 🗄️).</li></ol>`)}
+ ${S('maint','🛠️ الصيانة والمتابعة',`<ul style="padding-right:18px;margin:0"><li><b>🩺 التشخيص والإصلاح</b>: يفحص كل السيرفرات والشركات ويعرض المشاكل مع زر حل لكل منها، و«⚡ إصلاح تلقائي» للآمن منها.</li><li>كل سيرفر محلي يصلح نفسه كل 30 ثانية، يجدد رابط الإنترنت تلقائيًا، يصحح إعداداته كل ساعة، ويأخذ نسخة احتياطية يومية (14 يومًا).</li><li>من 🩺 بجانب أي سيرفر: إصلاح شامل، تجديد الرابط، إعادة تشغيل الخدمات، نسخة احتياطية الآن، ضغط قاعدة البيانات، تحديث، السجلات، إعادة تشغيل الجهاز.</li><li>إن توقف سيرفر تمامًا: شغّل الجهاز وتأكد من الإنترنت — يعود وحده. وإن تلف الجهاز: «فصل إجباري» يعيد الشركة للسحابي من آخر نسخة.</li></ul>`)}
+ <div class="bar" style="margin-top:10px"><button class="btn g" onclick="svPairDlg()">🐧 إضافة سيرفر Linux الآن</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`,'wide');}
 // ============================ CI: نقل آمن قابل للاستئناف + حذف نسخة + مركز التشخيص والإصلاح ============================
 SV_CMDS.splice(SV_CMDS.findIndex(x=>x[0]=='logs'),0,['compact','🧹 ضغط قاعدة البيانات','يستعيد مساحة القرص بعد حذف بيانات كبيرة']);SV_CMDS.splice(1,0,['fix_config','🧩 إصلاح إعدادات السيرفر','يصحح كود وسرّ السيرفر داخل قاعدة بياناته (سبب رسالة «نُقلت إلى سيرفر آخر»)']);
 const _svState1=svState;svState=function(x){const p=x.specs||{};if(x.code!='S1'&&p.my_code!=null&&p.my_code!==''&&p.my_code!=x.code&&(x.alive!=null?x.alive:x.online))return {k:'bad',t:'🔴 كود السيرفر في قاعدته خاطئ ('+p.my_code+')',d:'الشركات على هذا السيرفر لا تستطيع الدخول — اضغط «🧩 إصلاح إعدادات السيرفر» أو «🩺 التشخيص والإصلاح».'};return _svState1(x);};
