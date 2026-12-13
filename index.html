@@ -184,7 +184,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.13-CM';
+const BUILD='2026.12.13-CN';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -576,14 +576,14 @@ function renderUsage(){
 }
 async function scLoadList(){
  try{SUPER=(await rpc('erp_companies_list',{_token:ST.token}))||[];}catch(e){$('#sc_list').innerHTML=`<span class="low">${esc(e.message)}</span>`;return;}
- $('#sc_list').innerHTML=`<b>🏢 الشركات (${SUPER.length})</b><div style="overflow:auto;margin-top:6px"><table><tr><th>الكود</th><th>الشركة والمدير</th><th>الرابط</th><th>المستخدمون</th><th>حجم البيانات</th><th>السيرفر</th><th></th></tr>
- ${SUPER.map(c=>{const link=coLink(c);const sv=svByCode(c.server_code);const moving=c.server_code=='MOVING';
+ $('#sc_list').innerHTML=`<div class="bar" style="justify-content:space-between"><b>🏢 الشركات (${SUPER.length})</b><button class="btn o s" onclick="scArchiveDlg()">🗄️ الشركات المحذوفة / الاستعادة</button></div><div style="overflow:auto;margin-top:6px"><table><tr><th>الكود</th><th>الشركة والمدير</th><th>الرابط</th><th>المستخدمون</th><th>حجم البيانات</th><th>السيرفر</th><th></th></tr>
+ ${SUPER.map(c=>{const link=coLink(c);const sv=svByCode(c.server_code);const moving=c.server_code=='MOVING'||c.server_code=='DELETING';
   return `<tr><td><b>${esc(c.code||'')}</b></td>
   <td><b>${esc(c.name)}</b><div style="font-size:12px;margin-top:3px">👤 ${esc(c.admin_user||'—')} &nbsp; 🔑 ${c.admin_pw?`<span class="pwm" data-pw="${esc(c.admin_pw)}">••••••</span> <button class="btn o s" style="padding:1px 6px" onclick="pwReveal(this)">👁️</button>`:'<span class="muted">غير محفوظة — عيّنها من ✏️</span>'}</div></td>
   <td><div class="bar" style="flex-wrap:nowrap"><input value="${esc(link)}" readonly style="width:230px;font-size:11px" onclick="this.select()"><button class="btn o s" title="نسخ" onclick="scCopy('${esc(link)}')">📋</button></div></td>
   <td>${c.users||0}${c.max_users?(' / '+c.max_users):' <span class="muted">/ ∞</span>'}</td><td id="cs_${c.id}"><span class="muted">⏳</span></td>
-  <td>${moving?'🚚 جارٍ النقل…':`${svDot(sv)} ${esc(sv?sv.name:(c.server_code||'S1'))} <span class="muted">(${esc(c.server_code||'S1')})</span>`}</td>
-  <td style="white-space:nowrap"><button class="btn o s" title="تعديل (الاسم، الشعار، حد المستخدمين، كلمة مرور المدير)" onclick='scEdit("${c.id}")'>✏️</button> <button class="btn o s" title="تغيير الرابط" onclick='scLink("${c.id}")'>🔗</button> <button class="btn s" title="اختيار السيرفر ونقل البيانات" onclick='scMoveDlg("${c.id}")'>🖥️</button> <button class="btn o s" title="سيرفرات نقاط البيع" onclick='scEdgeDlg("${c.id}")'>🏪</button></td></tr>`}).join('')||'<tr><td colspan="7" class="muted">لا توجد شركات بعد</td></tr>'}
+  <td>${c.server_code=='DELETING'?'<span class="low">🗑️ حذف لم يكتمل — اضغط 🗑️</span>':moving?'🚚 جارٍ النقل…':`${svDot(sv)} ${esc(sv?sv.name:(c.server_code||'S1'))} <span class="muted">(${esc(c.server_code||'S1')})</span>`}</td>
+  <td style="white-space:nowrap"><button class="btn o s" title="تعديل (الاسم، الشعار، حد المستخدمين، كلمة مرور المدير)" onclick='scEdit("${c.id}")'>✏️</button> <button class="btn o s" title="تغيير الرابط" onclick='scLink("${c.id}")'>🔗</button> <button class="btn s" title="اختيار السيرفر ونقل البيانات" onclick='scMoveDlg("${c.id}")'>🖥️</button> <button class="btn o s" title="سيرفرات نقاط البيع" onclick='scEdgeDlg("${c.id}")'>🏪</button> <button class="btn o s" title="نسخة احتياطية / حذف الشركة نهائيًا" onclick='scDeleteDlg("${c.id}")'>🗑️</button></td></tr>`}).join('')||'<tr><td colspan="7" class="muted">لا توجد شركات بعد</td></tr>'}
  </table></div>`;renderUsage();
 }
 async function scLoadServers(quiet){
@@ -6169,6 +6169,93 @@ function svVmAutostart(){const vm=prompt('اسم الجهاز الافتراضي
 async function svAddLinux(){const nm=prompt('اسم سيرفر Linux:','سيرفر Linux — '+new Date().toLocaleDateString(LOC()));if(!nm)return;
  try{const r=await rpc('erp_server_save',{_token:ST.token,_code:null,_name:nm.trim(),_kind:'local',_url:'',_key:'',_note:'Linux'});await scLoadServers();svLinuxDlg(r.code);}catch(e){toast(e.message);}}
 const _svDownload0=svDownload;svDownload=async function(code){const x=svByCode(code);if(x&&svIsLinux(x))return svLinuxDlg(code);return _svDownload0(code);};
+// ============================ CN: ملف تجهيز Linux مباشر + حذف الشركة نهائيًا مع نسخة احتياطية + الاستعادة ============================
+async function svBuildLinux(code){const x=svByCode(code);if(!x)throw new Error('السيرفر غير موجود');
+ const r=await fetch(svSiteBase()+'linux.sh?_v='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('ملف linux.sh غير موجود في المستودع');
+ let t=await r.text();t=t.split('{{CODE}}').join(x.code).split('{{SECRET}}').join(x.secret);return t.replace(/\r\n/g,'\n');}
+async function svDownloadLinux(code){try{const t=await svBuildLinux(code);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/x-sh'}));a.download='Sho3eb-Server-Setup-'+code+'.sh';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);toast('⬇️ تم تنزيل ملف التجهيز');}catch(e){toast(e.message);}}
+function svLinuxFileDlg(code){const x=svByCode(code)||{code};
+ openM(`<h3>🐧 تجهيز ${esc(x.name||code)} (${esc(code)}) على Linux</h3>
+  <ol style="line-height:2.1;padding-right:18px;margin:6px 0">
+   <li>افتح ملف <b>Sho3eb-Server-Setup-${esc(code)}.sh</b> الذي نزل الآن على جهاز Linux نفسه (Ubuntu / Debian).</li>
+   <li>افتح الطرفية (Terminal — Ctrl+Alt+T) واكتب:<div class="card" style="direction:ltr;text-align:left;font-family:monospace;background:#0f172a;color:#e2e8f0;margin:4px 0;user-select:all">sudo bash ~/Downloads/Sho3eb-Server-Setup-${esc(code)}.sh</div>
+     <span class="muted" style="font-size:12px">(إن كانت لغة النظام عربية قد يكون المجلد «التنزيلات»: <span style="direction:ltr;display:inline-block">sudo bash ~/التنزيلات/Sho3eb-Server-Setup-${esc(code)}.sh</span>)</span></li>
+   <li>اكتب كلمة مرور المستخدم، وانتظر حتى تظهر <b>DONE</b> (3-10 دقائق). يبدأ السيرفر بعدها تلقائيًا مع كل تشغيل للجهاز.</li></ol>
+  <p class="muted" style="font-size:12px">• الملف يحتوي سرّ هذا السيرفر — لا ترسله لأحد واحذفه بعد التجهيز.<br>• لسيرفر Linux بدون واجهة (سيرفر سحابي أو بلا شاشة) استخدم «أمر بكود قصير» بدل الملف.</p>
+  <div id="svw_st" class="card" style="text-align:center;margin:8px 0">⏳ بانتظار اتصال السيرفر…</div>
+  <div class="bar" style="flex-wrap:wrap"><button class="btn g" onclick="svDownloadLinux('${esc(code)}')">⬇️ تنزيل الملف مرة أخرى</button><button class="btn o" onclick="svLinuxDlg('${esc(code)}')">⌨️ أمر بكود قصير بدل الملف</button><button class="btn o" onclick="closeM();clearInterval(window._svW)">إغلاق</button></div>`);
+ clearInterval(window._svW);window._svW=setInterval(async()=>{if(!$('#svw_st')){clearInterval(window._svW);return;}await scLoadServers(true);const y=svByCode(code);
+  if(y&&y.online){$('#svw_st').innerHTML=`<b class="ok">✅ السيرفر متصل الآن</b><div class="muted" style="margin-top:4px">${esc((y.specs&&y.specs.host)||'')} — ${esc((y.specs&&y.specs.os)||'')}</div>`;clearInterval(window._svW);}},10000);}
+// «إضافة سيرفر Linux» و«تجهيز هذا الجهاز» على Linux: ملف مباشر مثل ويندوز
+svAddLinux=async function(){const nm=prompt('اسم سيرفر Linux:','سيرفر Linux — '+new Date().toLocaleDateString(LOC()));if(!nm)return;
+ try{const r=await rpc('erp_server_save',{_token:ST.token,_code:null,_name:nm.trim(),_kind:'local',_url:'',_key:'',_note:'Linux'});await scLoadServers();await svDownloadLinux(r.code);svLinuxFileDlg(r.code);}catch(e){toast(e.message);}};
+function svClientIsLinux(){const p=((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||'')+' '+navigator.userAgent;return /linux/i.test(p)&&!/android|cros/i.test(p);}
+const _svSetupThis0=svSetupThis;svSetupThis=async function(){if(!svClientIsLinux())return _svSetupThis0();const nm=prompt('اسم هذا السيرفر:','سيرفر Linux — '+new Date().toLocaleDateString(LOC()));if(!nm)return;
+ try{const r=await rpc('erp_server_save',{_token:ST.token,_code:null,_name:nm.trim(),_kind:'local',_url:'',_key:'',_note:'Linux — جهاز المشرف'});await scLoadServers();await svDownloadLinux(r.code);svLinuxFileDlg(r.code);}catch(e){toast(e.message);}};
+svDownload=async function(code){const x=svByCode(code);if(x&&svIsLinux(x)){await svDownloadLinux(code);return svLinuxFileDlg(code);}return _svDownload0(code);};
+
+// ---- نسخة احتياطية كاملة لشركة (ملف مضغوط يُحفظ على جهاز المشرف) ----
+async function gzBlob(str){if(typeof CompressionStream=='undefined')return new Blob([str],{type:'application/json'});const s=new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'));return await new Response(s).blob();}
+async function gunzipText(file){if(/\.gz$/i.test(file.name)&&typeof DecompressionStream!='undefined'){const s=file.stream().pipeThrough(new DecompressionStream('gzip'));return await new Response(s).text();}return await file.text();}
+async function coBackup(id,host,onP){const S=svConn(host);const sx=(fn,a)=>srvRpc(S,fn,Object.assign({_secret:host.secret,_company:id},a));const c=SUPER.find(x=>x.id==id)||{};
+ const comp=await mvRetry('بيانات الشركة',()=>sx('erp_srv_export',{_part:'company'}),null);if(!comp)throw new Error('الشركة غير موجودة على '+host.code);
+ const users=(await mvRetry('المستخدمين',()=>sx('erp_srv_export',{_part:'users'}),null))||[];const cnt=(await sx('erp_srv_export',{_part:'count'}))||{};const total=cnt.docs||0;
+ const docs=[];let off=0;while(off<total){const rows=await mvRetry('قراءة السجلات',()=>sx('erp_srv_export',{_part:'docs',_offset:off,_limit:500}),null);if(!rows||!rows.length)break;docs.push(...rows);off+=rows.length;onP&&onP(off,total);}
+ if(docs.length<total)throw new Error('النسخة غير مكتملة: '+docs.length+' من '+total+' سجل');
+ const B={format:'sho3eb-company-backup',v:1,at:new Date().toISOString(),from:host.code,company:Object.assign({},comp,{link:c.link||comp.link,name:c.name||comp.name}),users,docs,counts:{docs:docs.length,users:users.length}};
+ const blob=await gzBlob(JSON.stringify(B));const fname='Sho3eb-Backup-'+(c.code||'')+'-'+String(c.link||'company').replace(/[^\w-]/g,'_')+'-'+new Date().toISOString().slice(0,10)+(blob.type=='application/json'?'.json':'.json.gz');
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},4000);
+ return {file:fname,docs:docs.length,users:users.length,bytes:blob.size};}
+async function scBackupOnly(id){const c=SUPER.find(x=>x.id==id)||{};const host=svByCode(c.server_code||'S1');if(!host||!host.online)return toast('سيرفر الشركة غير متصل');
+ const P=(d,t)=>impProgress('💾 نسخة احتياطية — '+(c.name||''),d,t||1,'سجل '+d+' من '+(t||0));P(0,1);try{const r=await coBackup(id,host,P);closeM();toast('💾 حُفظ الملف '+r.file+' ('+r.docs+' سجل)');}catch(e){closeM();alertBox('❌ '+e.message);}}
+function scDeleteDlg(id){const c=SUPER.find(x=>x.id==id)||{};const cur=c.server_code||'S1';const host=svByCode(cur);
+ openM(`<h3>🗑️ حذف الشركة نهائيًا — ${esc(c.name||'')}</h3>
+  <div class="card" style="border:1px solid #fca5a5;background:#fef2f2;line-height:1.9">سيتم بالترتيب:<br>1️⃣ <b>تنزيل نسخة احتياطية كاملة</b> (كل السجلات والصور والمستخدمين) كملف على هذا الجهاز — احتفظ به.<br>2️⃣ إيقاف الشركة وحذف بياناتها من <b>كل السيرفرات</b> (${esc(cur)}${''}).<br>3️⃣ حذفها من قائمة الشركات وتسجيلها في «🗄️ الشركات المحذوفة» — ويمكن استعادتها في أي وقت من ملف النسخة.</div>
+  ${cur=='DELETING'?'<p class="low">⚠️ عملية حذف سابقة لم تكتمل — المتابعة تكملها.</p>':(!host||!host.online?`<p class="low">⚠️ سيرفر الشركة (${esc(cur)}) غير متصل — لا يمكن أخذ نسخة احتياطية الآن.</p>`:'')}
+  <label>للتأكيد اكتب اسم الشركة كما هو: <b>${esc(c.name||'')}</b></label><input id="dl_ok">
+  <div class="bar" style="margin-top:10px;flex-wrap:wrap"><button class="btn r" onclick="scDeleteRun('${esc(id)}')">🗑️ نسخ احتياطي ثم حذف نهائي</button><button class="btn o" onclick="scBackupOnly('${esc(id)}')">💾 نسخة احتياطية فقط</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);}
+async function scDeleteRun(id){const c=SUPER.find(x=>x.id==id)||{};if(($('#dl_ok').value||'').trim()!=(c.name||'').trim())return toast('اكتب اسم الشركة كما هو للتأكيد');
+ await scLoadServers(true);const orig=c.server_code||'S1';const resume=orig=='DELETING';const host=resume?null:svByCode(orig);
+ const P=(d,t,n)=>impProgress('🗑️ حذف «'+(c.name||'')+'»',d,t||1,n);let meta={server:orig,docs:0,users:0,bytes:0,file:''};let frozen=false;
+ try{
+  if(!resume){if(!host||!host.online)throw new Error('سيرفر الشركة غير متصل — لا يمكن أخذ النسخة الاحتياطية');
+   P(0,1,'1/3 تنزيل النسخة الاحتياطية…');const b=await coBackup(id,host,(d,t)=>P(d,t,'1/3 نسخة احتياطية: '+d+' من '+t+' سجل'));meta=Object.assign(meta,b);
+   if(!confirm('✅ نزل ملف النسخة الاحتياطية: '+b.file+' ('+b.docs+' سجل، '+b.users+' مستخدم).\nتأكد أنه محفوظ في مجلد التنزيلات، ثم اضغط موافق لإكمال الحذف النهائي.')){closeM();return toast('أُلغي الحذف — لم يتغير شيء');}
+   P(0,1,'2/3 إيقاف الشركة…');await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:'DELETING'});frozen=true;}
+  const targets=SERVERS.filter(x=>x.url&&x.online);
+  for(const x of targets){if(x.code!='S1'){try{await srvRpc(svConn(x),'erp_srv_import',{_secret:x.secret,_company:id,_part:'setcode',_rows:{code:'DELETING'}});}catch(e){}}
+   await srvPurgeBatched(x,id,n=>P(0,1,'2/3 حذف البيانات من '+x.code+' — '+n+' سجل'));}
+  P(1,1,'3/3 الحذف من قائمة الشركات…');await rpc('erp_company_delete',{_token:ST.token,_id:id,_meta:meta});
+  closeM();alertBox('✅ حُذفت الشركة «'+(c.name||'')+'» نهائيًا.'+(meta.file?'\nملف النسخة الاحتياطية: '+meta.file+'\nلاستعادتها: «🗄️ الشركات المحذوفة» ← «استعادة من ملف».':''));scLoadAll();
+ }catch(e){if(frozen&&!resume&&!/DOCS_LEFT/.test(e.message)){try{await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:orig});if(orig!='S1'&&host)await srvRpc(svConn(host),'erp_srv_import',{_secret:host.secret,_company:id,_part:'setcode',_rows:{code:orig}});}catch(x){}}
+  closeM();alertBox('❌ لم يكتمل الحذف: '+e.message+(frozen?'\nإن كانت البيانات قد حُذفت جزئيًا فملف النسخة الاحتياطية معك — أعد فتح 🗑️ للشركة لإكمال الحذف.':'\nلم يتغير شيء.'));scLoadAll();}}
+// ---- الشركات المحذوفة + الاستعادة من ملف ----
+async function scArchiveDlg(){let L=[];try{L=await rpc('erp_company_archive_list',{_token:ST.token})||[];}catch(e){return toast(/erp_company_archive_list|Could not find|404/.test(e.message)?'شغّل ملف update-CN.sql على السيرفر الرئيسي أولًا':e.message);}
+ openM(`<h3>🗄️ الشركات المحذوفة والاستعادة</h3>
+  <div style="overflow:auto"><table><tr><th>الكود</th><th>الشركة</th><th>حُذفت</th><th>السجلات</th><th>ملف النسخة</th><th>الحالة</th></tr>${L.map(a=>`<tr><td>${esc(a.code||'')}</td><td><b>${esc(a.name||'')}</b><div class="muted" style="font-size:11px">${esc(a.link||'')}</div></td><td style="font-size:12px">${agoAr(a.deleted_at)}<div class="muted">${esc(a.deleted_by||'')}</div></td><td>${a.docs!=null?a.docs:'—'}</td><td style="font-size:11px;direction:ltr">${esc(a.backup_name||'—')}</td><td>${a.restored_at?'♻️ استُعيدت ('+esc(a.restored_to||'')+')':'🗑️ محذوفة'}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">لا توجد شركات محذوفة</td></tr>'}</table></div>
+  <div class="card" style="margin-top:10px"><b>♻️ استعادة شركة من ملف نسخة احتياطية</b>
+   <label style="margin-top:6px">ملف النسخة (.json.gz أو .json)</label><input type="file" id="rs_file" accept=".gz,.json,application/gzip,application/json">
+   <label style="margin-top:6px">السيرفر الذي تعمل منه الشركة بعد الاستعادة</label><select id="rs_to">${SERVERS.filter(x=>x.online).map(x=>`<option value="${esc(x.code)}">${svDot(x)} ${esc(x.code)} — ${esc(x.name)}</option>`).join('')}</select>
+   <div class="bar" style="margin-top:8px"><button class="btn g" onclick="scRestore()">♻️ استعادة</button></div></div>
+  <div class="bar" style="margin-top:10px"><button class="btn o" onclick="closeM()">إغلاق</button></div>`,'wide');}
+async function scRestore(){const f=$('#rs_file')&&$('#rs_file').files[0];const to=$('#rs_to')&&$('#rs_to').value;if(!f)return toast('اختر ملف النسخة');if(!to)return toast('اختر السيرفر');
+ let B;try{B=JSON.parse(await gunzipText(f));}catch(e){return toast('الملف ليس نسخة صالحة: '+e.message);}
+ if(!B||B.format!='sho3eb-company-backup'||!B.company||!B.company.id)return toast('الملف ليس نسخة احتياطية لشركة من هذا البرنامج');
+ const c=B.company,id=c.id;await scLoadServers(true);const T=svByCode(to),S1=svByCode('S1');if(!T||!T.online)return toast('السيرفر غير متصل');
+ if(SUPER.some(x=>x.id==id))return alertBox('هذه الشركة موجودة بالفعل في القائمة — لا حاجة للاستعادة.');
+ try{const ex=await mrpc('erp_resolve',{_key:c.link});if(ex)return alertBox('الرابط «'+c.link+'» مستخدم الآن لشركة أخرى — غيّر رابطها أولًا ثم أعد المحاولة.');}catch(e){}
+ if(!confirm('استعادة «'+c.name+'» ('+B.counts.docs+' سجل، '+B.counts.users+' مستخدم) على '+T.name+'؟'))return;
+ const P=(d,t,n)=>impProgress('♻️ استعادة «'+c.name+'»',d,t||1,n);const tx=(fn,a)=>srvRpc(svConn(T),fn,Object.assign({_secret:T.secret,_company:id},a));
+ try{P(0,1,'إنشاء الشركة في السجل الرئيسي…');
+  await srvRpc(svConn(S1),'erp_srv_import',{_secret:S1.secret,_company:id,_part:'company',_rows:Object.assign({},c,{server_code:'MOVING'})});
+  await srvRpc(svConn(S1),'erp_srv_import',{_secret:S1.secret,_company:id,_part:'users',_rows:B.users||[]});
+  if(T.code!='S1'){await tx('erp_srv_import',{_part:'company',_rows:Object.assign({},c,{server_code:'MOVING'})});await tx('erp_srv_import',{_part:'users',_rows:B.users||[]});}
+  const D=B.docs||[];for(let i=0;i<D.length;i+=200){const rows=D.slice(i,i+200);await mvRetry('كتابة السجلات',()=>tx('erp_srv_import',{_part:'docs',_rows:rows}),null);P(Math.min(i+200,D.length),D.length,'سجل '+Math.min(i+200,D.length)+' من '+D.length);}
+  const chk=((await tx('erp_srv_export',{_part:'count'}))||{}).docs||0;if(chk<D.length)throw new Error('التحقق فشل: '+chk+' من '+D.length);
+  await tx('erp_srv_import',{_part:'setcode',_rows:{code:T.code}});await rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:T.code});
+  try{await rpc('erp_company_archive_restored',{_token:ST.token,_id:id,_to:T.code});}catch(e){}
+  closeM();alertBox('✅ استُعيدت الشركة «'+c.name+'» على '+T.name+' ('+chk+' سجل) — رابطها: '+c.link);scLoadAll();
+ }catch(e){closeM();alertBox('❌ لم تكتمل الاستعادة: '+e.message+'\nيمكن إعادة المحاولة بنفس الملف (لا تتكرر البيانات).');scLoadAll();}}
 // ============================ CI: نقل آمن قابل للاستئناف + حذف نسخة + مركز التشخيص والإصلاح ============================
 SV_CMDS.splice(SV_CMDS.findIndex(x=>x[0]=='logs'),0,['compact','🧹 ضغط قاعدة البيانات','يستعيد مساحة القرص بعد حذف بيانات كبيرة']);SV_CMDS.splice(1,0,['fix_config','🧩 إصلاح إعدادات السيرفر','يصحح كود وسرّ السيرفر داخل قاعدة بياناته (سبب رسالة «نُقلت إلى سيرفر آخر»)']);
 const _svState1=svState;svState=function(x){const p=x.specs||{};if(x.code!='S1'&&p.my_code!=null&&p.my_code!==''&&p.my_code!=x.code&&(x.alive!=null?x.alive:x.online))return {k:'bad',t:'🔴 كود السيرفر في قاعدته خاطئ ('+p.my_code+')',d:'الشركات على هذا السيرفر لا تستطيع الدخول — اضغط «🧩 إصلاح إعدادات السيرفر» أو «🩺 التشخيص والإصلاح».'};return _svState1(x);};
@@ -6260,6 +6347,7 @@ async function svDiag(){openM(`<h3>🩺 التشخيص والإصلاح</h3><p c
   if(p.disk_total_gb&&p.disk_free_gb/p.disk_total_gb<0.1)add(2,x.code,'مساحة القرص منخفضة',p.disk_free_gb+' GB متاح','احذف النسخ القديمة للشركات من السيرفر',null);});
  const j=mvJob();if(j&&j.stage!='done'){const c=SUPER.find(y=>y.id==j.id)||{};add(3,c.name||j.name,'عملية نقل لم تكتمل ('+j.src+' ← '+j.tgt+')','المرحلة: '+j.stage+(j.total?' • '+j.off+'/'+j.total+' سجل':'')+(j.err?' • '+j.err:''),'استئناف النقل',`closeM();scMove('${esc(j.id)}',true)`,`mvRollback('${esc(j.id)}')`);}
  SUPER.forEach(c=>{const cur=c.server_code||'S1';const nm=c.name||c.code;
+  if(cur=='DELETING'){add(3,nm,'حذف الشركة لم يكتمل','الشركة متوقفة — أكمل الحذف (النسخة الاحتياطية معك) أو أعدها لسيرفرها','إكمال الحذف',`closeM();scDeleteDlg('${esc(c.id)}')`,`mvStuckDlg('${esc(c.id)}')`);return;}
   if(cur=='MOVING'){if(!(j&&j.id==c.id))add(3,nm,'الشركة متوقفة في وضع «جارٍ النقل»','المستخدمون لا يستطيعون الدخول','اختيار السيرفر الذي تعمل منه',`mvStuckDlg('${esc(c.id)}')`);return;}
   const sv=svByCode(cur);if(!sv){add(3,nm,'سيرفر الشركة ('+cur+') غير موجود في القائمة','','اختيار سيرفر',`mvStuckDlg('${esc(c.id)}')`);return;}
   if(cur!='S1'&&!c.users&&sv.online)add(2,nm,'بيانات المستخدمين غير متزامنة في السجل الرئيسي','اسم المالك وعدد المستخدمين لا يظهران في لوحة المشرف','مزامنة من '+cur,`svSyncRegistry('${esc(c.id)}')`);
