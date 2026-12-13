@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 3
+# RUNNER_VERSION: 4
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 3
+$RunnerVer = 4
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -18,17 +18,30 @@ $api = 'http://127.0.0.1:' + $cfg.apiPort
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 $S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; started = (Get-Date) }
 
+$script:Recent = New-Object System.Collections.Generic.List[string]
 function Log($t) {
-  $f = "$Root\logs\run.log"
+  $line = (Get-Date).ToString('s') + ' ' + $t
+  $script:Recent.Add($line); if ($script:Recent.Count -gt 80) { $script:Recent.RemoveAt(0) }
+  $f = "$Root\logs\runner.log"
   try { if ((Test-Path $f) -and (Get-Item $f).Length -gt 2MB) { Move-Item $f "$f.1" -Force } } catch {}
-  Add-Content -Path $f -Value ((Get-Date).ToString('s') + ' ' + $t)
+  try { [IO.File]::AppendAllText($f, $line + "`r`n") } catch {}
 }
 function MainRpc($fn, $obj) {
   $body = $obj | ConvertTo-Json -Depth 8 -Compress
   Invoke-RestMethod -Method Post -TimeoutSec 25 -Uri ($cfg.main + '/rest/v1/rpc/' + $fn) -Headers @{ apikey = $cfg.mainKey; Authorization = ('Bearer ' + $cfg.mainKey) } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 }
-function ApiOk($base) {
-  try { $r = Invoke-RestMethod -Method Post -TimeoutSec 15 -Uri ($base + '/rpc/erp_srv_info') -ContentType 'application/json' -Body (@{ _secret = $cfg.secret } | ConvertTo-Json -Compress); return ($r.code -eq $cfg.code) } catch { return $false }
+function ApiOk($base, $tag) {
+  try {
+    $r = Invoke-WebRequest -UseBasicParsing -Method Get -TimeoutSec 20 -Uri ($base + '/') -Headers @{ Accept = 'application/openapi+json' }
+    if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { return $true }
+    $S[$tag + 'Err'] = ('HTTP ' + $r.StatusCode); return $false
+  } catch {
+    $m = '' + $_.Exception.Message
+    $sc = 0; try { if ($_.Exception.Response) { $sc = [int]$_.Exception.Response.StatusCode; $m = 'HTTP ' + $sc + ' ' + $m } } catch {}
+    if ($sc -ge 400 -and $sc -lt 500) { return $true }   # PostgREST answered (only the document was refused) = the link works
+    if ($m.Length -gt 200) { $m = $m.Substring(0, 200) }
+    $S[$tag + 'Err'] = $m; return $false
+  }
 }
 function NetOk {
   try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 12 -Uri ($cfg.main + '/rest/v1/') -Headers @{ apikey = $cfg.mainKey } | Out-Null; return $true } catch { if ($_.Exception.Response) { return $true }; return $false }
@@ -58,7 +71,7 @@ function StartTunnel($why) {
   $S.tunStart = Get-Date; $S.lastTunRestart = Get-Date; $S.tunRestarts++; $S.url = ''; $S.tunFail = 0
   Log ('tunnel: (re)started - ' + $why)
   for ($i = 0; $i -lt 25; $i++) { Start-Sleep 3; $u = TunUrl; if ($u) { $S.url = $u; break } }
-  if ($S.url) { Start-Sleep 6; $S.tunOk = ApiOk $S.url; Log ('tunnel: new link ' + $S.url + ' ok=' + $S.tunOk) }
+  if ($S.url) { Start-Sleep 6; $S.tunOk = ApiOk $S.url 'tun'; Log ('tunnel: new link ' + $S.url + ' ok=' + $S.tunOk) }
 }
 function Heal($what) { $S.heals++; $S.lastHeal = (Get-Date).ToString('s') + ' ' + $what }
 function Backup {
@@ -98,14 +111,14 @@ function RunCmd($c) {
   $res = $null; $ok = $true
   try {
     switch ($c.cmd) {
-      'repair' { StartDb; StartApi; StartTunnel 'manual repair'; $S.pgOk = PgOk; $S.apiOk = ApiOk $api; Heal 'manual repair'; $res = Status }
+      'repair' { StartDb; StartApi; StartTunnel 'manual repair'; $S.pgOk = PgOk; $S.apiOk = ApiOk $api 'api'; Heal 'manual repair'; $res = Status }
       'restart_tunnel' { StartTunnel 'manual'; $res = Status }
-      'restart_api' { StartApi; $S.apiOk = ApiOk $api; $res = Status }
-      'restart_db' { StartDb; StartApi; $S.pgOk = PgOk; $S.apiOk = ApiOk $api; $res = Status }
+      'restart_api' { StartApi; $S.apiOk = ApiOk $api 'api'; $res = Status }
+      'restart_db' { StartDb; StartApi; $S.pgOk = PgOk; $S.apiOk = ApiOk $api 'api'; $res = Status }
       'backup' { $res = Backup }
       'update_db' { $res = UpdateDb }
       'update_runner' { $res = SelfUpdate $true }
-      'logs' { $res = @{ run = (Tail "$Root\logs\run.log" 60); tunnel = (Tail $tlog 15); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
+      'logs' { $res = @{ run = ($script:Recent -join "`n"); state = ('url=' + $S.url + ' | api=' + $S.apiOk + ' ' + $S['apiErr'] + ' | tunnel=' + $S.tunOk + ' ' + $S['tunErr']); tunnel = (Tail $tlog 25); tunnel_old = (Tail "$tlog.old" 10); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
       'reboot' { $res = 'rebooting in 20 seconds' }
       default { $ok = $false; $res = 'unknown command' }
     }
@@ -127,7 +140,7 @@ function Beat {
     ram_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1); ram_free_gb = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
     disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
     db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = $S.apiOk; api_port = $cfg.apiPort
-    pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; heals = $S.heals; last_heal = $S.lastHeal; last_err = $S.lastErr
+    pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; heals = $S.heals; last_heal = $S.lastHeal; last_err = $(if ($S.lastErr) { $S.lastErr } elseif (-not $S.apiOk) { 'api: ' + $S['apiErr'] } elseif (-not $S.tunOk) { 'link: ' + $S['tunErr'] } else { '' })
     tunnel_restarts = $S.tunRestarts; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
   }
   $u = $(if ($S.tunOk) { $S.url } else { '' })
@@ -149,16 +162,16 @@ while ($true) {
     if (-not $S.pgOk) { $S.pgFail++; Start-Service -Name 'sho3eb-pg' -ErrorAction SilentlyContinue; if ($S.pgFail -ge 3) { StartDb; Heal 'database restarted'; $S.pgFail = 0 } ; $S.pgOk = PgOk } else { $S.pgFail = 0 }
     # 2) local API
     if (-not (Get-Process postgrest -ErrorAction SilentlyContinue)) { StartApi; Heal 'api started' }
-    $S.apiOk = ApiOk $api
-    if (-not $S.apiOk) { $S.apiFail++; if ($S.apiFail -ge 2) { StartApi; Heal 'api restarted'; $S.apiFail = 0; $S.apiOk = ApiOk $api } } else { $S.apiFail = 0 }
+    $S.apiOk = ApiOk $api 'api'
+    if (-not $S.apiOk) { Log ('api check failed: ' + $S['apiErr']); $S.apiFail++; if ($S.apiFail -ge 2) { StartApi; Heal 'api restarted'; $S.apiFail = 0; $S.apiOk = ApiOk $api 'api' } } else { $S.apiFail = 0 }
     # 3) public link (Cloudflare tunnel)
     if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) { StartTunnel 'process not running'; Heal 'tunnel started' }
     else {
       $u = TunUrl; if ($u) { $S.url = $u }
-      $S.tunOk = $(if ($S.url) { ApiOk $S.url } else { $false })
+      $S.tunOk = $(if ($S.url) { ApiOk $S.url 'tun' } else { $S['tunErr'] = 'no public link in tunnel.log yet'; $false })
       if ($S.tunOk) { $S.tunFail = 0; $S.lastErr = '' }
       else {
-        $S.tunFail++
+        $S.tunFail++; Log ('public link check failed (' + $S.url + '): ' + $S['tunErr'])
         $age = ((Get-Date) - $S.tunStart).TotalSeconds
         $since = ((Get-Date) - $S.lastTunRestart).TotalSeconds
         $wait = $(if ($S.tunRestarts -gt 8) { 600 } elseif ($S.tunRestarts -gt 4) { 240 } else { 90 })
