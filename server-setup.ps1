@@ -13,6 +13,7 @@ $Secret  = '{{SECRET}}'
 $MainUrl = '{{MAIN_URL}}'
 $MainKey = '{{MAIN_KEY}}'
 $SqlUrl  = '{{SQL_URL}}'
+$RunnerUrl = '{{RUNNER_URL}}'
 $Root    = 'C:\Sho3ebServer'
 $PgPort  = 5544
 $ApiPort = 3000
@@ -44,7 +45,7 @@ try {
   $cfg = $null
   if (Test-Path $cfgFile) { try { $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json } catch { $cfg = $null } }
   if (-not $cfg) { $cfg = [pscustomobject]@{ pgPass = (RandPw); authPass = (RandPw) } }
-  foreach ($kv in @(@('code',$Code),@('secret',$Secret),@('main',$MainUrl),@('mainKey',$MainKey),@('pgPort',$PgPort),@('apiPort',$ApiPort))) {
+  foreach ($kv in @(@('code',$Code),@('secret',$Secret),@('main',$MainUrl),@('mainKey',$MainKey),@('pgPort',$PgPort),@('apiPort',$ApiPort),@('sqlUrl',$SqlUrl),@('runnerUrl',$RunnerUrl))) {
     $cfg | Add-Member -Force -NotePropertyName $kv[0] -NotePropertyValue $kv[1]
   }
   $cfg | ConvertTo-Json | Set-Content -Path $cfgFile -Encoding ASCII
@@ -140,63 +141,11 @@ try {
   Ok 'cloudflared installed'
 
   # ---------- 6. runner (auto start + heartbeat + daily backup) ----------
-  Step 6 'Auto-start service, heartbeat and daily backup'
-  $runner = @'
-$ErrorActionPreference = 'Continue'
-$Root = 'C:\Sho3ebServer'
-$cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
-$env:PATH = "$Root\pgsql\bin;$env:PATH"
-$env:PGPASSWORD = $cfg.pgPass
-$env:PGOPTIONS = '-c client_min_messages=warning'
-$tlog = "$Root\logs\tunnel.log"
-$lastBackup = ''
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-function Log($t) { Add-Content -Path "$Root\logs\run.log" -Value ((Get-Date).ToString('s') + ' ' + $t) }
-function Beat($url) {
-  $os = Get-CimInstance Win32_OperatingSystem
-  $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-  $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
-  $db = & "$Root\pgsql\bin\psql.exe" -h 127.0.0.1 -p $cfg.pgPort -U postgres -d sho3eb -t -A -c "select pg_database_size('sho3eb')" 2>$null
-  $dbn = 0; [double]::TryParse(("" + $db).Trim(), [ref]$dbn) | Out-Null
-  $specs = @{
-    host = $env:COMPUTERNAME; os = $os.Caption; cpu = ("" + $cpu.Name).Trim(); cores = $cpu.NumberOfLogicalProcessors
-    ram_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1); ram_free_gb = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
-    disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
-    db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = (Get-Process postgrest -ErrorAction SilentlyContinue) -ne $null; api_port = $cfg.apiPort
-  }
-  $body = @{ _code = $cfg.code; _secret = $cfg.secret; _url = $url; _specs = $specs } | ConvertTo-Json -Depth 4 -Compress
-  Invoke-RestMethod -Method Post -Uri ($cfg.main + '/rest/v1/rpc/erp_server_beat') -Headers @{ apikey = $cfg.mainKey; Authorization = ('Bearer ' + $cfg.mainKey) } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) | Out-Null
-}
-function Backup {
-  $d = (Get-Date).ToString('yyyy-MM-dd')
-  & "$Root\pgsql\bin\pg_dump.exe" -h 127.0.0.1 -p $cfg.pgPort -U postgres -Fc -f "$Root\backups\sho3eb-$d.dump" sho3eb 2>$null
-  Get-ChildItem "$Root\backups\*.dump" | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-14) } | Remove-Item -ErrorAction SilentlyContinue
-  Log ('backup ' + $d)
-}
-Log 'runner started'
-while ($true) {
-  try {
-    Start-Service -Name 'sho3eb-pg' -ErrorAction SilentlyContinue
-    if (-not (Get-Process postgrest -ErrorAction SilentlyContinue)) {
-      Start-Process -FilePath "$Root\bin\postgrest.exe" -ArgumentList ('"' + $Root + '\postgrest.conf"') -NoNewWindow -RedirectStandardOutput "$Root\logs\api.out.log" -RedirectStandardError "$Root\logs\api.err.log"
-      Log 'postgrest started'; Start-Sleep 3
-    }
-    if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) {
-      Remove-Item $tlog -ErrorAction SilentlyContinue
-      Start-Process -FilePath "$Root\bin\cloudflared.exe" -ArgumentList @('tunnel', '--no-autoupdate', '--url', ('http://127.0.0.1:' + $cfg.apiPort), '--logfile', ('"' + $tlog + '"')) -WindowStyle Hidden
-      Log 'tunnel started'; Start-Sleep 10
-    }
-    $url = ''
-    if (Test-Path $tlog) { $m = Select-String -Path $tlog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -Last 1; if ($m) { $url = $m.Matches[0].Value } }
-    Set-Content -Path "$Root\current-url.txt" -Value $url
-    Beat $url
-    $d = (Get-Date).ToString('yyyy-MM-dd')
-    if ($d -ne $lastBackup -and ((Get-Date).Hour -ge 2 -or -not (Test-Path "$Root\backups\sho3eb-$d.dump"))) { Backup; $lastBackup = $d }
-  } catch { Log ("error: " + $_) }
-  Start-Sleep 60
-}
-'@
-  Set-Content -Path "$Root\run.ps1" -Value $runner -Encoding ASCII
+  Step 6 'Auto-start service, self-healing, heartbeat and daily backup'
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { ('' + $_.CommandLine) -like '*Sho3ebServer\run.ps1*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+  Invoke-WebRequest -Uri ($RunnerUrl + '?v=' + [DateTime]::Now.Ticks) -OutFile "$Root\run.new.ps1" -UseBasicParsing
+  if (-not ((Get-Content "$Root\run.new.ps1" -TotalCount 1) -match 'RUNNER_VERSION')) { throw 'Could not download the server runner (server-runner.ps1)' }
+  Move-Item "$Root\run.new.ps1" "$Root\run.ps1" -Force
   $task = 'Sho3eb Server'
   try { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue } catch {}
   Get-Process postgrest, cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
