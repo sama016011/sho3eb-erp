@@ -1,5 +1,5 @@
 name: Android APK
-# يبني تطبيقات أندرويد (المندوب / الاستلام والجرد / الاستيكرات / مهامي والتواصل / البرنامج الكامل)
+# يبني تطبيقات أندرويد (المندوب / الاستلام والجرد / الاستيكرات / مهامي والتواصل / المتجر / البرنامج الكامل)
 # وينشرها في Releases وفي مجلد apk/ بالموقع ليُضمَّن رمز الشركة عند التنزيل تلقائيًا
 on:
   workflow_dispatch:
@@ -97,6 +97,7 @@ jobs:
               recv { dimension 'app'; applicationIdSuffix '.recv'; resValue 'string', 'app_name', 'الاستلام والجرد'; resValue 'color', 'ic_bg', '#0f766e'; buildConfigField 'String', 'APP', '"recv"'; buildConfigField 'String', 'COLOR', '"#0f766e"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               labels { dimension 'app'; applicationIdSuffix '.labels'; resValue 'string', 'app_name', 'طباعة الاستيكرات'; resValue 'color', 'ic_bg', '#7c3aed'; buildConfigField 'String', 'APP', '"labels"'; buildConfigField 'String', 'COLOR', '"#7c3aed"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'APP', '"me"'; buildConfigField 'String', 'COLOR', '"#1d4ed8"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
+              shop { dimension 'app'; applicationIdSuffix '.shop'; resValue 'string', 'app_name', 'المتجر'; resValue 'color', 'ic_bg', '#db2777'; buildConfigField 'String', 'APP', '"shop"'; buildConfigField 'String', 'COLOR', '"#db2777"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               erp { dimension 'app'; applicationIdSuffix '.erp'; resValue 'string', 'app_name', 'Sho3eb ERP'; resValue 'color', 'ic_bg', '#0f172a'; buildConfigField 'String', 'APP', '""'; buildConfigField 'String', 'COLOR', '"#0f172a"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
             }
             buildTypes { release { signingConfig signingConfigs.rel; minifyEnabled false } }
@@ -890,7 +891,7 @@ jobs:
           cd _android
           gradle assembleRelease --no-daemon --console=plain --warning-mode=none
           mkdir -p ../dist
-          for f in rep recv labels me erp; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
+          for f in rep recv labels me erp shop; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
           ls -la ../dist
       - name: Publish release (android-latest)
         env:
