@@ -184,7 +184,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.13-CL';
+const BUILD='2026.12.13-CM';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -591,7 +591,7 @@ async function scLoadServers(quiet){
  const sp=x=>{const p=x.specs||{};if(!p||!Object.keys(p).length)return '<span class="muted">—</span>';
   return `<div style="font-size:11px;line-height:1.6">${p.host?('💻 '+esc(p.host)+'<br>'):''}${p.os?esc(p.os)+'<br>':''}${p.cpu?('⚙️ '+esc(p.cpu)+(p.cores?(' ('+p.cores+' نواة)'):'')+'<br>'):''}${p.ram_gb?('🧠 ذاكرة '+p.ram_gb+' GB'+(p.ram_free_gb!=null?(' (متاح '+p.ram_free_gb+')'):'')+'<br>'):''}${p.disk_total_gb?('💽 القرص '+p.disk_total_gb+' GB — متاح '+p.disk_free_gb+' GB<br>'):''}${p.db_mb!=null?('🗄️ حجم البيانات '+p.db_mb+' MB'):''}</div>`;};
  $('#sv_list').innerHTML=svOverview()+`<div class="bar" style="justify-content:space-between"><b>🖥️ السيرفرات (${SERVERS.length})</b>
-  <div class="bar"><button class="btn r" onclick="svDiag()">🩺 التشخيص والإصلاح</button><button class="btn g" onclick="svSetupThis()">🖥️ تجهيز هذا الجهاز كسيرفر</button><button class="btn o" onclick="svEdit()">➕ إضافة سيرفر يدويًا</button><button class="btn o s" title="تحديث" onclick="scLoadAll()">🔄</button></div></div>
+  <div class="bar"><button class="btn r" onclick="svDiag()">🩺 التشخيص والإصلاح</button><button class="btn g" onclick="svSetupThis()">🖥️ تجهيز هذا الجهاز كسيرفر</button><button class="btn o" onclick="svAddLinux()">🐧 إضافة سيرفر Linux</button><button class="btn o" onclick="svEdit()">➕ إضافة سيرفر يدويًا</button><button class="btn o s" title="تحديث" onclick="scLoadAll()">🔄</button></div></div>
   <div style="overflow:auto;margin-top:6px"><table class="nowrap"><tr><th>الكود</th><th>الاسم</th><th>النوع / الدور</th><th>الحالة</th><th>📊 البيانات المستخدمة</th><th>المواصفات</th><th>الشركات</th><th></th></tr>
   ${SERVERS.map(x=>`<tr><td><b>${esc(x.code)}</b></td><td><b>${esc(x.name)}</b>${x.note?`<div class="muted" style="font-size:11px">${esc(x.note)}</div>`:''}${x.url&&x.code!='S1'?`<div class="muted" style="font-size:10px;direction:ltr;text-align:left">${esc(x.url)}</div>`:''}</td>
    <td>${x.kind=='supabase'?'☁️ سحابي':'🏠 جهاز خاص'}<div class="muted" style="font-size:11px">${svRole(x)}</div></td>
@@ -646,7 +646,7 @@ async function scLinkSave(id){const c=SUPER.find(x=>x.id==id)||{};if(!confirm('�
 function svEdit(code){const x=code?svByCode(code)||{}:{kind:'local'};
  openM(`<h3>${code?'✏️ تعديل سيرفر '+esc(code):'➕ إضافة سيرفر'}</h3>
   <label>اسم السيرفر</label><input id="sv_name" value="${esc(x.name||'')}" placeholder="مثال: لابتوب المكتب / سيرفر شركة رغوة">
-  <label style="margin-top:8px">النوع</label><select id="sv_kind"><option value="local" ${x.kind=='local'?'selected':''}>🏠 جهاز خاص (ويندوز) — يُجهَّز ببرنامج التجهيز</option><option value="supabase" ${x.kind=='supabase'?'selected':''}>☁️ مشروع Supabase آخر</option></select>
+  <label style="margin-top:8px">النوع</label><select id="sv_kind"><option value="local" ${x.kind=='local'?'selected':''}>🏠 جهاز خاص (ويندوز) — يُجهَّز ببرنامج التجهيز</option>${code?'':'<option value="linux">🐧 جهاز Linux (Ubuntu/Debian أو VirtualBox) — يُجهَّز بأمر واحد</option>'}<option value="supabase" ${x.kind=='supabase'?'selected':''}>☁️ مشروع Supabase آخر</option></select>
   <label style="margin-top:8px">الرابط (للجهاز الخاص يُملأ تلقائيًا بعد التجهيز)</label><input id="sv_url" value="${esc(x.url||'')}" placeholder="https://xxxx.supabase.co" style="direction:ltr">
   <label style="margin-top:8px">المفتاح العام (لـ Supabase فقط)</label><input id="sv_key" value="${esc(x.key||'')}" style="direction:ltr">
   <label style="margin-top:8px">ملاحظات</label><input id="sv_note" value="${esc(x.note||'')}" placeholder="مثال: خاص بشركة رغوة / فرع الرياض">
@@ -655,9 +655,10 @@ function svEdit(code){const x=code?svByCode(code)||{}:{kind:'local'};
   <div class="bar" style="margin-top:12px"><button class="btn g" onclick="svSave('${code||''}')">💾 حفظ</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
 }
 async function svSave(code){const name=$('#sv_name').value.trim();if(!name)return toast('اكتب اسم السيرفر');
- try{const r=await rpc('erp_server_save',{_token:ST.token,_code:code||null,_name:name,_kind:$('#sv_kind').value,_url:$('#sv_url').value.trim(),_key:$('#sv_key').value.trim(),_note:$('#sv_note').value.trim()});
+ const _lx=$('#sv_kind').value=='linux';try{const r=await rpc('erp_server_save',{_token:ST.token,_code:code||null,_name:name,_kind:_lx?'local':$('#sv_kind').value,_url:$('#sv_url').value.trim(),_key:$('#sv_key').value.trim(),_note:$('#sv_note').value.trim()});
   await scLoadServers();
   if(!code&&$('#sv_kind').value=='supabase'){$('#sv_out').innerHTML=`<p class="ok">✅ أُضيف ${esc(r.code)}. شغّل في مشروع Supabase الجديد (SQL Editor):</p><textarea readonly style="width:100%;height:60px;direction:ltr;font-size:11px">insert into erp_srv_cfg(k,v) values('code','${esc(r.code)}'),('secret','${esc(r.secret)}') on conflict(k) do update set v=excluded.v;</textarea>`;return;}
+  if(!code&&_lx){closeM();svLinuxDlg(r.code);return;}
   if(!code&&$('#sv_kind').value=='local'){closeM();svSetupDlg(r.code);return;}
   closeM();toast('✅ تم');}catch(e){toast(e.message);}
 }
@@ -6110,7 +6111,7 @@ async function svCmd(code,cmd){const x=svByCode(code);if(cmd=='reboot'&&!confirm
  try{await rpc('erp_server_cmd_add',{_token:ST.token,_code:code,_cmd:cmd,_args:{}});toast('📨 أُرسل الأمر — يُنفذ خلال دقيقة');svCmdsRefresh(code);}catch(e){toast(/BAD_CMD|erp_server_cmd_add|Could not find|404/.test(e.message)?'شغّل ملف update-CH.sql على السيرفر الرئيسي أولًا':e.message);}}
 async function svCmdsRefresh(code){const box=$('#sv_cmds');if(!box)return;let L=[];try{L=await rpc('erp_server_cmds_list',{_token:ST.token,_code:code})||[];}catch(e){box.innerHTML=`<p class="muted">${/erp_server_cmds_list|Could not find|404/.test(e.message)?'سجل الأوامر يحتاج تشغيل update-CH.sql على السيرفر الرئيسي.':esc(e.message)}</p>`;return;}
  const st={new:'⏳ بانتظار السيرفر',taken:'⚙️ قيد التنفيذ',done:'✅ تم',failed:'❌ فشل',expired:'⌛ انتهت صلاحيته'};
- const fmt=r=>{if(!r||r.v==null)return '';const v=r.v;if(typeof v=='string')return esc(v);if(v.run!=null)return `<details><summary>عرض السجلات</summary><pre style="white-space:pre-wrap;direction:ltr;text-align:left;font-size:11px;max-height:260px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px">${esc('--- run.log ---\n'+v.run+'\n\n--- tunnel ---\n'+v.tunnel+'\n\n--- api ---\n'+v.api+'\n\n--- backups ---\n'+v.backups)}</pre></details>`;return `<span style="font-size:11px;direction:ltr">${esc(JSON.stringify(v)).slice(0,300)}</span>`;};
+ const fmt=r=>{if(!r||r.v==null)return '';const v=r.v;if(typeof v=='string')return esc(v);if(v.run!=null)return `<details><summary>عرض السجلات</summary><pre style="white-space:pre-wrap;direction:ltr;text-align:left;font-size:11px;max-height:260px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px">${esc((v.state?'--- state ---\n'+v.state+'\n\n':'')+'--- run.log ---\n'+v.run+'\n\n--- tunnel ---\n'+v.tunnel+'\n\n--- api ---\n'+v.api+'\n\n--- backups ---\n'+v.backups)}</pre></details>`;return `<span style="font-size:11px;direction:ltr">${esc(JSON.stringify(v)).slice(0,300)}</span>`;};
  box.innerHTML=`<table><tr><th>الأمر</th><th>الحالة</th><th>بواسطة</th><th>الوقت</th><th>النتيجة</th></tr>${L.map(c=>`<tr><td>${svCmdLabel(c.cmd)}</td><td>${st[c.status]||c.status}</td><td>${esc(c.by_user||'')}</td><td style="font-size:11px">${agoAr(c.done_at||c.taken_at||c.created_at)}</td><td>${fmt(c.result)}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">لا أوامر بعد</td></tr>'}</table>`;
  clearTimeout(window._svCT);if(L.some(c=>c.status=='new'||c.status=='taken'))window._svCT=setTimeout(()=>svCmdsRefresh(code),5000);}
 function svMaintHtml(x){if(x.code=='S1'||x.kind=='supabase')return '';const p=x.specs||{};const s=svState(x);const ok=v=>v===false?'<span class="low">❌</span>':v===true?'<span class="ok">✅</span>':'—';
@@ -6139,6 +6140,35 @@ const _scMoveDlg1=scMoveDlg;scMoveDlg=async function(id){_scMoveDlg1(id);const c
  cps.filter(x=>x.code!=cur).forEach(x=>rows.push(`<tr><td>📦 ${esc(x.name)} <span class="muted">(${esc(x.code)})</span></td><td class="muted">نسخة قديمة من قبل النقل — لا تُستخدم ولا تتحدث</td><td>${x.docs}</td><td><button class="btn s r" onclick="scPurgeCopy('${esc(id)}','${esc(x.code)}')">🗑️ حذف هذه النسخة</button></td></tr>`));
  const s1=m.innerHTML,a=s1.indexOf('<div class="card" style="margin:8px 0" data-cp="1">');if(a<0)return;const b=s1.indexOf('</div>',a)+6;m.innerHTML=s1.slice(0,a)+'<div class="card" style="margin:8px 0" data-cp="1">'+`<b>🗂️ أماكن وجود بيانات الشركة</b><div style="overflow:auto"><table style="margin-top:6px"><tr><th>السيرفر</th><th>الحالة</th><th>السجلات</th><th></th></tr>${rows.join('')}</table></div>${cps.some(x=>x.code!=cur)?'<p class="muted" style="font-size:12px;margin:6px 0 0">الشركة تعمل من سيرفر واحد فقط (الفعّال). النسخة القديمة تبقى احتياطًا؛ النقل إليها يستبدلها ببيانات النسخة الفعّالة الأحدث، ويمكن حذفها عند النقل لتوفير المساحة.</p>':''}`+'</div>'+s1.slice(b);
  const sel=$('#mv_to');if(sel)[...sel.options].forEach(o=>{const x=byC[o.value];if(x&&o.value!=cur)o.textContent=o.textContent.replace(/\s*\(.*\)$/,'')+' — توجد عليه نسخة قديمة ('+x.docs+' سجل) ستُستبدل بالأحدث';});};
+// ============================ CM: سيرفرات Linux (Ubuntu/Debian — جهاز أو VirtualBox) ============================
+function svIsLinux(x){const p=(x&&x.specs)||{};return p.platform=='linux'||/ubuntu|debian|linux/i.test(p.os||'')||/linux/i.test((x&&x.note)||'');}
+function svSiteBase(){return location.origin+location.pathname.replace(/[^/]*$/,'');}
+async function svLinuxDlg(code){const x=svByCode(code)||{code};let t=null;
+ try{t=await rpc('erp_setup_token_new',{_token:ST.token,_code:code});}catch(e){return toast(/erp_setup_token_new|Could not find|404/.test(e.message)?'شغّل ملف update-CM.sql على السيرفر الرئيسي أولًا':e.message);}
+ const cmd=`curl -fsSL ${svSiteBase()}linux.sh | sudo bash -s ${t.token}`;
+ openM(`<h3>🐧 تجهيز ${esc(x.name||code)} (${esc(code)}) على Linux</h3>
+  <p class="muted">يعمل على Ubuntu / Debian — جهاز حقيقي أو جهاز افتراضي (VirtualBox / VMware / Hyper-V) أو سيرفر سحابي.</p>
+  <ol style="line-height:2;padding-right:18px;margin:6px 0">
+   <li>افتح شاشة السيرفر (في VirtualBox: اضغط <b>Show</b>) وسجّل الدخول بمستخدمك.</li>
+   <li>اكتب الأمر التالي كما هو ثم Enter، واكتب كلمة مرور المستخدم إذا طُلبت:</li></ol>
+  <div class="card" style="direction:ltr;text-align:left;font-family:monospace;font-size:15px;word-break:break-all;background:#0f172a;color:#e2e8f0;user-select:all">${esc(cmd)}</div>
+  <div class="cards" style="margin:6px 0">${kpi('🔑 كود التجهيز','<span style="font-family:monospace;letter-spacing:3px;font-size:22px">'+esc(t.token)+'</span>')}${kpi('⏳ صالح لمدة','3 ساعات')}</div>
+  <p class="muted" style="font-size:12px">• الكود قصير ليسهل كتابته يدويًا داخل الجهاز الافتراضي، ولا يحتوي السرّ نفسه — يُستبدل تلقائيًا بالسرّ عند التشغيل.<br>• يستغرق التجهيز 3-10 دقائق: قاعدة البيانات + خدمة الربط + رابط الإنترنت + الإصلاح الذاتي، ويبدأ كله تلقائيًا مع تشغيل الجهاز.<br>• في VirtualBox: إعداد الشبكة الافتراضي (NAT) يكفي — لا يلزم فتح منافذ.</p>
+  <div id="svw_st" class="card" style="text-align:center;margin:8px 0">⏳ بانتظار اتصال السيرفر…</div>
+  <div class="bar" style="flex-wrap:wrap"><button class="btn g" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(cmd))}).then(()=>toast('📋 نُسخ الأمر'))">📋 نسخ الأمر</button><button class="btn o" onclick="svVmAutostart()">🖥️ تشغيل الجهاز الافتراضي تلقائيًا مع Windows</button><button class="btn o" onclick="svLinuxDlg('${esc(code)}')">🔄 كود جديد</button><button class="btn o" onclick="closeM();clearInterval(window._svW)">إغلاق</button></div>`);
+ clearInterval(window._svW);window._svW=setInterval(async()=>{if(!$('#svw_st')){clearInterval(window._svW);return;}await scLoadServers(true);const y=svByCode(code);
+  if(y&&y.online){$('#svw_st').innerHTML=`<b class="ok">✅ السيرفر متصل الآن</b><div class="muted" style="margin-top:4px">${esc((y.specs&&y.specs.host)||'')} — ${esc((y.specs&&y.specs.os)||'')} — متاح ${esc((y.specs&&y.specs.disk_free_gb)||'')} GB</div>`;clearInterval(window._svW);}},10000);}
+// ملف لويندوز يشغّل جهاز VirtualBox في الخلفية عند تسجيل الدخول (بدون صلاحيات مسؤول)
+function svVmAutostart(){const vm=prompt('اسم الجهاز الافتراضي كما يظهر في VirtualBox:','ahmed-server');if(!vm)return;const n=vm.replace(/["%&|<>^]/g,'');
+ const lines=['@echo off','set "VBM=%ProgramFiles%\\Oracle\\VirtualBox\\VBoxManage.exe"','"%VBM%" startvm "'+n+'" --type headless'];
+ const inst='@echo off\r\nset "DST=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Sho3eb-VM-'+n.replace(/[^\w-]/g,'_')+'.cmd"\r\n'
+  +lines.map((l,i)=>'echo '+l.replace(/%/g,'%%')+(i?'>>':'>')+'"%DST%"').join('\r\n')
+  +'\r\necho.\r\necho  OK - the virtual machine "'+n+'" will start in the background every time you sign in to Windows.\r\necho  (file: %DST%)\r\necho.\r\ncall "%DST%"\r\npause\r\n';
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([inst],{type:'application/octet-stream'}));a.download='Sho3eb-VM-Autostart.cmd';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+ toast('⬇️ شغّل الملف مرة واحدة على Windows — بعدها يعمل الجهاز الافتراضي تلقائيًا (في الخلفية) عند تسجيل الدخول');}
+async function svAddLinux(){const nm=prompt('اسم سيرفر Linux:','سيرفر Linux — '+new Date().toLocaleDateString(LOC()));if(!nm)return;
+ try{const r=await rpc('erp_server_save',{_token:ST.token,_code:null,_name:nm.trim(),_kind:'local',_url:'',_key:'',_note:'Linux'});await scLoadServers();svLinuxDlg(r.code);}catch(e){toast(e.message);}}
+const _svDownload0=svDownload;svDownload=async function(code){const x=svByCode(code);if(x&&svIsLinux(x))return svLinuxDlg(code);return _svDownload0(code);};
 // ============================ CI: نقل آمن قابل للاستئناف + حذف نسخة + مركز التشخيص والإصلاح ============================
 SV_CMDS.splice(SV_CMDS.findIndex(x=>x[0]=='logs'),0,['compact','🧹 ضغط قاعدة البيانات','يستعيد مساحة القرص بعد حذف بيانات كبيرة']);SV_CMDS.splice(1,0,['fix_config','🧩 إصلاح إعدادات السيرفر','يصحح كود وسرّ السيرفر داخل قاعدة بياناته (سبب رسالة «نُقلت إلى سيرفر آخر»)']);
 const _svState1=svState;svState=function(x){const p=x.specs||{};if(x.code!='S1'&&p.my_code!=null&&p.my_code!==''&&p.my_code!=x.code&&(x.alive!=null?x.alive:x.online))return {k:'bad',t:'🔴 كود السيرفر في قاعدته خاطئ ('+p.my_code+')',d:'الشركات على هذا السيرفر لا تستطيع الدخول — اضغط «🧩 إصلاح إعدادات السيرفر» أو «🩺 التشخيص والإصلاح».'};return _svState1(x);};
