@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================
 # Sho3eb ERP - local server setup for Linux (Ubuntu / Debian, x64 or arm64)
-# Usage: sudo bash Sho3eb-Server-Setup-S<n>.sh   (file downloaded from the admin panel)
-#    or: curl -fsSL https://<site>/linux.sh | sudo bash -s <SETUP-CODE>
+# Usage (automatic pairing):  wget -qO- https://<site>/i | sudo bash      (or: curl -fsSL https://<site>/i | sudo bash)
+#    or the file downloaded from the admin panel:  sudo bash Sho3eb-Server-Setup-S<n>.sh
+#    or with a short setup code:  ... | sudo bash -s <SETUP-CODE>
 # Installs: PostgreSQL (service) + PostgREST (API) + Cloudflare tunnel (HTTPS link) + self-healing runner.
 # Everything starts automatically with the machine. Safe to run again (repair / update).
 # ============================================================
@@ -28,7 +29,7 @@ echo -e "${Y}============================================${N}"
 echo -e "${Y} Sho3eb ERP Server Setup (Linux)${N}"
 echo -e "${Y}============================================${N}"
 [ "$(id -u)" -eq 0 ] || fail "run it with sudo:  sudo bash $0  (or: curl -fsSL ${SITE}linux.sh | sudo bash -s CODE)"
-if [[ "$PRESET_CODE" =~ ^S[0-9]+$ ]]; then TOKEN=''; else [ -n "$TOKEN" ] || fail 'the setup code is missing. Copy the full command from the admin panel.'; fi
+MODE=pair; if [[ "$PRESET_CODE" =~ ^S[0-9]+$ ]]; then MODE=preset; elif [ -n "$TOKEN" ]; then MODE=token; fi
 command -v apt-get >/dev/null || fail 'this setup supports Ubuntu / Debian (apt).'
 
 # ---------- 1. tools + setup code ----------
@@ -36,7 +37,33 @@ step 1 'Preparing tools and reading the setup code'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
 apt-get install -y -qq curl ca-certificates jq xz-utils postgresql >/dev/null
-if [ -z "$TOKEN" ]; then CODE="$PRESET_CODE"; SECRET="$PRESET_SECRET"
+rpc() { curl -s -m 30 -X POST "$MAIN_URL/rest/v1/rpc/$1" -H "apikey: $MAIN_KEY" -H "Authorization: Bearer $MAIN_KEY" -H 'Content-Type: application/json' -d "$2"; }
+if [ "$MODE" = preset ]; then CODE="$PRESET_CODE"; SECRET="$PRESET_SECRET"
+elif [ "$MODE" = pair ]; then
+  # automatic pairing: show a number here, the admin approves it in the admin panel
+  OSN=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")
+  REQ=$(rpc erp_pair_request "$(jq -nc --arg h "$(hostname)" --arg o "$OSN" '{_host:$h,_os:$o}')")
+  PID=$(echo "$REQ" | jq -r '.id // empty' 2>/dev/null || true); PKEY=$(echo "$REQ" | jq -r '.key // empty' 2>/dev/null || true); PAIR=$(echo "$REQ" | jq -r '.pair // empty' 2>/dev/null || true)
+  [ -n "$PID" ] && [ -n "$PAIR" ] || fail "could not reach the main server - check the internet connection. ($REQ)"
+  echo
+  echo -e "${Y}   ┌──────────────────────────────────────────────┐${N}"
+  echo -e "${Y}   │  Pairing number:   ${G}${PAIR:0:3} ${PAIR:3:3}${Y}                    │${N}"
+  echo -e "${Y}   └──────────────────────────────────────────────┘${N}"
+  echo -e "   In the admin panel: Servers -> \"Add Linux server\" -> type this number and press Approve."
+  echo -e "   (valid for 30 minutes - waiting...)"
+  CODE=''; SECRET=''
+  for _ in $(seq 1 450); do
+    sleep 4
+    POLL=$(rpc erp_pair_poll "$(jq -nc --arg i "$PID" --arg k "$PKEY" '{_id:$i,_key:$k}')")
+    ST=$(echo "$POLL" | jq -r '.status // empty' 2>/dev/null || true)
+    case "$ST" in
+      approved) CODE=$(echo "$POLL" | jq -r '.code'); SECRET=$(echo "$POLL" | jq -r '.secret'); break ;;
+      rejected) fail 'the admin rejected this server.' ;;
+      expired) fail 'the pairing number expired. Run the same command again to get a new number.' ;;
+    esac
+  done
+  [ -n "$CODE" ] || fail 'not approved within 30 minutes. Run the same command again.'
+  echo -e "   ${G}Approved by the admin panel.${N}"
 else
 CLAIM=$(curl -s -m 30 -X POST "$MAIN_URL/rest/v1/rpc/erp_setup_claim" -H "apikey: $MAIN_KEY" -H "Authorization: Bearer $MAIN_KEY" -H 'Content-Type: application/json' -d "{\"_tok\":\"$TOKEN\"}")
 CODE=$(echo "$CLAIM" | jq -r '.code // empty' 2>/dev/null || true); SECRET=$(echo "$CLAIM" | jq -r '.secret // empty' 2>/dev/null || true)
@@ -154,7 +181,11 @@ ok 'Services registered (start with the machine)'
 # ---------- 7. keep running ----------
 step 7 'Power settings (no sleep)'
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
-ok 'Sleep disabled'
+if [ -f /etc/systemd/logind.conf ]; then
+  sed -i -E 's/^#?HandleLidSwitch=.*/HandleLidSwitch=ignore/; s/^#?HandleLidSwitchExternalPower=.*/HandleLidSwitchExternalPower=ignore/' /etc/systemd/logind.conf
+  grep -q '^HandleLidSwitch=' /etc/systemd/logind.conf || echo 'HandleLidSwitch=ignore' >> /etc/systemd/logind.conf
+fi
+ok 'Sleep disabled (closing a laptop lid will not stop the server)'
 
 # ---------- 8. verify ----------
 step 8 'Checking the server'
