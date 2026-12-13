@@ -142,12 +142,26 @@ try {
 
   # ---------- 6. runner (auto start + heartbeat + daily backup) ----------
   Step 6 'Auto-start service, self-healing, heartbeat and daily backup'
-  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { ('' + $_.CommandLine) -like '*Sho3ebServer\run.ps1*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
-  Invoke-WebRequest -Uri ($RunnerUrl + '?v=' + [DateTime]::Now.Ticks) -OutFile "$Root\run.new.ps1" -UseBasicParsing
-  if (-not ((Get-Content "$Root\run.new.ps1" -TotalCount 1) -match 'RUNNER_VERSION')) { throw 'Could not download the server runner (server-runner.ps1)' }
-  Move-Item "$Root\run.new.ps1" "$Root\run.ps1" -Force
   $task = 'Sho3eb Server'
   try { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue } catch {}
+  Start-Sleep 2
+  $newRunner = $false
+  try {
+    $dl = "$Root\runner-download.ps1"
+    Invoke-WebRequest -Uri ($RunnerUrl + '?v=' + [DateTime]::Now.Ticks) -OutFile $dl -UseBasicParsing
+    Start-Sleep 3
+    if ((Test-Path $dl) -and ((Get-Content $dl -TotalCount 1) -match 'RUNNER_VERSION')) { Move-Item $dl "$Root\run.ps1" -Force; $newRunner = $true }
+  } catch { Write-Host ('   Download problem: ' + $_) -ForegroundColor Yellow }
+  if (-not $newRunner) {
+    Write-Host ''
+    Write-Host '   WARNING: the server runner file was removed right after download.' -ForegroundColor Yellow
+    Write-Host '   This is usually the antivirus. It is a false alarm: the file only keeps' -ForegroundColor Yellow
+    Write-Host '   PostgreSQL, the API and the Cloudflare link running and sends a heartbeat.' -ForegroundColor Yellow
+    Write-Host '   Fix: in your antivirus restore the file from quarantine and add the folder' -ForegroundColor Yellow
+    Write-Host '        C:\Sho3ebServer to the exclusions, then run this setup again.' -ForegroundColor Yellow
+    if (-not (Test-Path "$Root\run.ps1")) { throw 'The server runner is missing (blocked by the antivirus). Add C:\Sho3ebServer to the antivirus exclusions and run the setup again.' }
+    Write-Host '   For now the server will keep using the previous runner.' -ForegroundColor Yellow
+  }
   Get-Process postgrest, cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Root + '\run.ps1"')
   $trg = New-ScheduledTaskTrigger -AtStartup

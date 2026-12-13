@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 2
+# RUNNER_VERSION: 3
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 2
+$RunnerVer = 3
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -90,8 +90,7 @@ function SelfUpdate($force) {
   if ($v -le 0) { Remove-Item $tmp -Force; return 'invalid runner file' }
   if (-not $force -and $v -le $RunnerVer) { Remove-Item $tmp -Force; return ('already latest v' + $RunnerVer) }
   Move-Item $tmp "$Root\run.ps1" -Force
-  Log ('runner: updated to v' + $v + ', restarting')
-  Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Root + '\run.ps1"') -WindowStyle Hidden
+  Log ('runner: updated to v' + $v + ', the scheduled task restarts it within a minute')
   return ('updated to v' + $v)
 }
 function Status { return @{ pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; url = $S.url; heals = $S.heals; last_heal = $S.lastHeal; tunnel_restarts = $S.tunRestarts } }
@@ -114,7 +113,7 @@ function RunCmd($c) {
   try { MainRpc 'erp_server_cmd_done' @{ _code = $cfg.code; _secret = $cfg.secret; _id = $c.id; _ok = $ok; _result = @{ v = $res } } | Out-Null } catch { Log ('cmd report error: ' + $_) }
   Log ('cmd ' + $c.cmd + ' ok=' + $ok)
   if ($c.cmd -eq 'reboot' -and $ok) { Start-Sleep 3; shutdown.exe /r /t 20 /c "Sho3eb server restart requested from the admin panel" }
-  if ($c.cmd -eq 'update_runner' -and $ok -and ('' + $res) -like 'updated*') { exit 0 }
+  if ($c.cmd -eq 'update_runner' -and $ok -and ('' + $res) -like 'updated*') { exit 3 }
 }
 function Beat {
   $os = Get-CimInstance Win32_OperatingSystem
@@ -138,8 +137,10 @@ function Beat {
   try { $cmds = MainRpc 'erp_server_cmd_take' @{ _code = $cfg.code; _secret = $cfg.secret }; foreach ($c in @($cmds)) { if ($c -and $c.cmd) { RunCmd $c } } } catch { if (('' + $_) -notmatch 'erp_server_cmd_take|PGRST202|404') { Log ('cmd poll error: ' + $_) } }
 }
 
-# only one runner at a time
-Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and ('' + $_.CommandLine) -like '*Sho3ebServer\run.ps1*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+# only one runner at a time (named lock; a second copy simply exits)
+$script:Lock = New-Object System.Threading.Mutex($false, 'Global\Sho3ebServerRunner')
+$got = $false; try { $got = $script:Lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) { exit 0 }
 Log ('runner v' + $RunnerVer + ' started')
 while ($true) {
   try {
@@ -173,7 +174,7 @@ while ($true) {
     # 5) daily backup + daily self-update check
     $d = (Get-Date).ToString('yyyy-MM-dd')
     if ($d -ne $S.lastBackup -and (Get-Date).Hour -ge 2) { if (-not (Get-ChildItem "$Root\backups\sho3eb-$d*.dump" -ErrorAction SilentlyContinue)) { Backup | Out-Null }; $S.lastBackup = $d }
-    if (((Get-Date) - $S.lastUpdChk).TotalHours -ge 24) { $S.lastUpdChk = Get-Date; try { $r = SelfUpdate $false; if (('' + $r) -like 'updated*') { exit 0 } } catch {} }
+    if (((Get-Date) - $S.lastUpdChk).TotalHours -ge 24) { $S.lastUpdChk = Get-Date; try { $r = SelfUpdate $false; if (('' + $r) -like 'updated*') { exit 3 } } catch {} }
   } catch { $S.lastErr = ('' + $_); Log ('error: ' + $_) }
   Start-Sleep 30
 }
