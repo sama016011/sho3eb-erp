@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 5
+# RUNNER_VERSION: 6
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 5
+$RunnerVer = 6
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -136,6 +136,7 @@ function RunCmd($c) {
       'update_db' { $res = UpdateDb }
       'update_runner' { $res = SelfUpdate $true }
       'fix_config' { $res = FixConfig }
+      'compact' { $b = Q "select pg_database_size('sho3eb')"; Q 'VACUUM (FULL, ANALYZE) erp_docs' | Out-Null; Q 'VACUUM ANALYZE' | Out-Null; $a = Q "select pg_database_size('sho3eb')"; $res = ('database compacted: ' + [math]::Round([double]$b / 1MB, 1) + ' MB -> ' + [math]::Round([double]$a / 1MB, 1) + ' MB'); Log $res; $S.lastBeat = [DateTime]::MinValue }
       'logs' { $res = @{ run = ($script:Recent -join "`n"); state = ('url=' + $S.url + ' | api=' + $S.apiOk + ' ' + $S['apiErr'] + ' | tunnel=' + $S.tunOk + ' ' + $S['tunErr']); tunnel = (Tail $tlog 25); tunnel_old = (Tail "$tlog.old" 10); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
       'reboot' { $res = 'rebooting in 20 seconds' }
       default { $ok = $false; $res = 'unknown command' }
