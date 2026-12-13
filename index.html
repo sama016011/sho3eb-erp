@@ -184,7 +184,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.13-CJ';
+const BUILD='2026.12.13-CK';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -6173,7 +6173,7 @@ scMove=async function(id,resume){const job0=resume?mvJob():null;const to=job0?jo
    Object.assign(comp,{link:c.link||comp.link,name:c.name||comp.name,max_users:c.max_users||comp.max_users||null,server_code:'MOVING'});
    await mvRetry('بيانات الشركة',()=>tx('erp_srv_import',{_part:'company',_rows:comp}),P);
    const users=await mvRetry('المستخدمين',()=>sx('erp_srv_export',{_part:'users'}),P);await mvRetry('المستخدمين',()=>tx('erp_srv_import',{_part:'users',_rows:users||[]}),P);job.users=(users||[]).length;
-   await mvRetry('تهيئة الهدف',()=>tx('erp_srv_import',{_part:'wipe',_rows:{}}),P);
+   P(0,1,'تهيئة السيرفر الهدف (حذف أي نسخة قديمة عليه)…');await srvPurgeBatched(tgt,id,n=>P(0,1,'تهيئة السيرفر الهدف — حُذف '+n+' سجل قديم'));
    job.total=((await mvRetry('العدّ',()=>sx('erp_srv_export',{_part:'count'}),P))||{}).docs||0;job.off=0;job.stage='docs';mvJobSave(job);}
   if(job.stage=='docs'){const total=job.total;
    while(job.off<total){const rows=await mvRetry('قراءة السجلات',()=>sx('erp_srv_export',{_part:'docs',_offset:job.off,_limit:200}),P);if(!rows||!rows.length)break;
@@ -6187,7 +6187,7 @@ scMove=async function(id,resume){const job0=resume?mvJob():null;const to=job0?jo
    await mvRetry('التفعيل',()=>rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:tgt.code}),P);
    if(src.code!='S1')await mvRetry('التفعيل',()=>sx('erp_srv_import',{_part:'setcode',_rows:{code:tgt.code}}),P);
    job.stage='done';mvJobSave(job);}
-  if(job.purge){P(job.total,job.total,'حذف النسخة القديمة…');try{await sx('erp_srv_import',{_part:'purge',_rows:{}});}catch(e){}}
+  if(job.purge){try{await srvPurgeBatched(src,id,n=>P(job.total,job.total,'حذف النسخة القديمة — '+n+' سجل'));}catch(e){}}
   mvJobSave(null);mvGuard(false);P(job.total,job.total,'اكتمل ✅');setTimeout(()=>{closeM();toast('✅ تم نقل «'+c.name+'» إلى '+tgt.name+' ('+job.total+' سجل — تم التحقق)');scLoadAll();},700);
  }catch(e){mvGuard(false);const stage=job.stage;
   if(stage=='done'){mvJobSave(null);closeM();toast('✅ تم النقل');return scLoadAll();}
@@ -6198,12 +6198,19 @@ scMove=async function(id,resume){const job0=resume?mvJob():null;const to=job0?jo
   else{job.stage='rollback';job.err=e.message;mvJobSave(job);closeM();alertBox('⚠️ توقف النقل ولم يكتمل إرجاع الشركة لسيرفرها بسبب انقطاع الاتصال.\nالبيانات الأصلية سليمة على '+src.code+'.\nافتح «🩺 التشخيص والإصلاح» واضغط «إرجاع للسيرفر السابق» أو «استئناف النقل» عند عودة الاتصال.');}
   scLoadAll();}};
 // حذف بيانات الشركة من سيرفر ليس هو الفعّال (نسخة قديمة/احتياطية)
+// حذف بيانات شركة من سيرفر على دفعات صغيرة (السيرفر السحابي يقطع أي أمر يتجاوز ثوانٍ معدودة)
+async function srvPurgeBatched(x,id,onP){let total=0,size=1000,legacy=false,netF=0;
+ for(let i=0;i<2000;i++){let r;try{r=await srvRpc(svConn(x),'erp_srv_purge',{_secret:x.secret,_company:id,_limit:size});netF=0;}
+  catch(e){const m=e.message||'';if(e.net&&++netF<=8){await _sleep(Math.min(3000*netF,30000));continue;}if(/erp_srv_purge|PGRST202|Could not find|404/.test(m)){legacy=true;break;}if(/timeout|canceling/i.test(m)&&size>100){size=Math.floor(size/2);continue;}if(/ACTIVE_COPY/.test(m))throw new Error('هذه هي النسخة الفعّالة للشركة على هذا السيرفر — لا يمكن حذفها');throw e;}
+  total+=r.deleted||0;onP&&onP(total);if(r.done||!r.deleted)return total;}
+ if(legacy){await srvRpc(svConn(x),'erp_srv_import',{_secret:x.secret,_company:id,_part:'purge',_rows:{}});}return total;}
 async function scPurgeCopy(id,code){const c=SUPER.find(x=>x.id==id)||{};const cur=c.server_code||'S1';const x=svByCode(code);if(!x)return toast('السيرفر غير موجود');
  if(code==cur)return alertBox('لا يمكن حذف النسخة الفعّالة التي تعمل عليها الشركة الآن.\nانقل الشركة أولًا إلى سيرفر آخر ثم احذف هذه النسخة.');if(cur=='MOVING')return toast('الشركة قيد النقل — انتظر أو استخدم التشخيص');
  const cps=await scCopies(id);const act=cps.find(y=>y.code==cur),me=cps.find(y=>y.code==code);
  if(!act&&!confirm('⚠️ تعذّر التأكد من وجود بيانات الشركة على سيرفرها الفعّال ('+cur+') الآن. الحذف قد يكون خطرًا. متابعة رغم ذلك؟'))return;
  const t=prompt('حذف نسخة «'+(c.name||'')+'» من '+x.name+' ('+code+')'+(me?' — '+me.docs+' سجل':'')+'.\nالنسخة الفعّالة على '+cur+(act?' ('+act.docs+' سجل)':'')+' لن تتأثر.\nللتأكيد اكتب: حذف');if((t||'').trim()!='حذف')return toast('لم يتم الحذف');
- try{await srvRpc(svConn(x),'erp_srv_import',{_secret:x.secret,_company:id,_part:'purge',_rows:{}});toast('🗑️ حُذفت نسخة الشركة من '+code);scMoveDlg(id);}catch(e){toast('❌ '+e.message);}}
+ const N=me?me.docs:0;const P=n=>impProgress('🗑️ حذف نسخة '+(c.name||'')+' من '+code,n,N||n||1,'حُذف '+n+(N?' من '+N:'')+' سجل');P(0);
+ try{const n=await srvPurgeBatched(x,id,P);closeM();toast('🗑️ حُذفت نسخة الشركة من '+code+' ('+n+' سجل)');scMoveDlg(id);}catch(e){closeM();alertBox('❌ لم يكتمل الحذف: '+e.message+'\nما حُذف لا يؤثر على النسخة الفعّالة — يمكنك الضغط على الحذف مرة أخرى لإكمال الباقي.');}}
 // ======== مركز التشخيص والإصلاح ========
 let DIAG=[];
 async function svDiag(){openM(`<h3>🩺 التشخيص والإصلاح</h3><p class="muted">⏳ فحص السيرفرات والشركات…</p>`,'wide');await scLoadServers(true);if(!SUPER.length){try{await scLoadList();}catch(e){}}
