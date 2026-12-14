@@ -1982,3 +1982,109 @@ do $$ begin
   if exists(select 1 from pg_roles where rolname='anon') then execute 'alter role anon set statement_timeout=''60s'''; end if;
   if exists(select 1 from pg_roles where rolname='authenticated') then execute 'alter role authenticated set statement_timeout=''60s'''; end if;
 exception when others then null; end $$;
+
+-- ===== CX: lock a user to company devices by IP (optional, per user). Safe to re-run =====
+create or replace function erp_ip_block(_company uuid,_u text) returns boolean language plpgsql security definer stable as $$
+declare L jsonb; U jsonb; ip text := coalesce(erp_req_ip(),''); x text;
+begin
+  select data->'v' into L from erp_docs where company_id=_company and collection='kv' and id='iplock';
+  if L is null or coalesce(L->>'on','')<>'true' then return false; end if;
+  U := L->'users'->_u;
+  if U is null or coalesce(U->>'on','')<>'true' then return false; end if;
+  if ip='' then return false; end if;
+  for x in select trim(v) from jsonb_array_elements_text(coalesce(U->'ips','[]'::jsonb)||coalesce(L->'ips','[]'::jsonb)) v loop
+    if x='' then continue; end if;
+    begin
+      if ip::inet <<= x::inet then return false; end if;
+    exception when others then if ip=x then return false; end if; end;
+  end loop;
+  return true;
+end $$;
+revoke execute on function erp_ip_block(uuid,text) from public, anon, authenticated;
+create or replace function erp_my_ip() returns text language sql security definer stable as $$ select coalesce(erp_req_ip(),'') $$;
+grant execute on function erp_my_ip() to anon, authenticated;
+
+create or replace function erp_login2(_username text,_password text,_company uuid)
+returns json language plpgsql security definer as $$
+declare u erp_users; c erp_companies; tok text; un text := lower(trim(coalesce(_username,''))); g text;
+begin
+  g := erp_login_guard(un); if g is not null then return json_build_object('error',g); end if;
+  select * into u from erp_users where username=un and active=true;
+  if u.id is null or u.is_super or u.company_id is distinct from _company or u.pass_hash<>crypt(coalesce(_password,''),u.pass_hash) then
+    return json_build_object('error','BAD_CREDENTIALS:'||erp_login_failed(un)); end if;
+  perform erp_company_here(u.company_id);
+  if erp_ip_block(u.company_id,u.username) then return json_build_object('error','IP_BLOCKED:'||coalesce(erp_req_ip(),'')); end if;
+  if u.totp_on then return json_build_object('error','OTP_REQUIRED'); end if;
+  delete from erp_login_fails where username=un;
+  select * into c from erp_companies where id=u.company_id;
+  tok:=encode(gen_random_bytes(24),'hex');
+  insert into erp_sessions(token,user_id,company_id) values(tok,u.id,u.company_id);
+  return json_build_object('token',tok,'user',json_build_object('id',u.id,'company_id',u.company_id,'name',u.name,'role',u.role,'username',u.username,'is_super',false),
+    'company',json_build_object('id',c.id,'name',c.name,'logo',c.logo,'link',c.link,'code',c.code));
+end $$;
+create or replace function erp_login_otp(_username text,_password text,_company uuid,_otp text)
+returns json language plpgsql security definer as $$
+declare u erp_users; c erp_companies; tok text; un text := lower(trim(coalesce(_username,''))); g text;
+begin
+  g := erp_login_guard(un); if g is not null then return json_build_object('error',g); end if;
+  select * into u from erp_users where username=un and active=true;
+  if u.id is null or u.is_super or u.company_id is distinct from _company or u.pass_hash<>crypt(coalesce(_password,''),u.pass_hash) then
+    return json_build_object('error','BAD_CREDENTIALS:'||erp_login_failed(un)); end if;
+  perform erp_company_here(u.company_id);
+  if erp_ip_block(u.company_id,u.username) then return json_build_object('error','IP_BLOCKED:'||coalesce(erp_req_ip(),'')); end if;
+  if u.totp_on and not erp_totp_ok(u.totp_secret,_otp) then return json_build_object('error','BAD_OTP:'||erp_login_failed(un)); end if;
+  delete from erp_login_fails where username=un;
+  select * into c from erp_companies where id=u.company_id;
+  tok:=encode(gen_random_bytes(24),'hex');
+  insert into erp_sessions(token,user_id,company_id) values(tok,u.id,u.company_id);
+  return json_build_object('token',tok,'user',json_build_object('id',u.id,'company_id',u.company_id,'name',u.name,'role',u.role,'username',u.username,'is_super',false),
+    'company',json_build_object('id',c.id,'name',c.name,'logo',c.logo,'link',c.link,'code',c.code));
+end $$;
+create or replace function erp_login(_username text,_password text)
+returns json language plpgsql security definer as $$
+declare u erp_users; c erp_companies; tok text; un text := lower(trim(coalesce(_username,''))); g text;
+begin
+  g := erp_login_guard(un); if g is not null then return json_build_object('error',g); end if;
+  select * into u from erp_users where username=un and active=true;
+  if u.id is null or u.is_super or u.pass_hash<>crypt(coalesce(_password,''),u.pass_hash) then
+    return json_build_object('error','BAD_CREDENTIALS:'||erp_login_failed(un)); end if;
+  perform erp_company_here(u.company_id);
+  if erp_ip_block(u.company_id,u.username) then return json_build_object('error','IP_BLOCKED:'||coalesce(erp_req_ip(),'')); end if;
+  if u.totp_on then return json_build_object('error','OTP_REQUIRED'); end if;
+  delete from erp_login_fails where username=un;
+  select * into c from erp_companies where id=u.company_id;
+  tok:=encode(gen_random_bytes(24),'hex');
+  insert into erp_sessions(token,user_id,company_id) values(tok,u.id,u.company_id);
+  return json_build_object('token',tok,'user',json_build_object('id',u.id,'company_id',u.company_id,'name',u.name,'role',u.role,'username',u.username,'is_super',false),
+    'company',json_build_object('id',c.id,'name',c.name,'logo',c.logo,'link',c.link,'code',c.code));
+end $$;
+create or replace function erp_docs_guard() returns trigger language plpgsql security definer as $$
+declare r text := coalesce(current_setting('erp.role', true),''); u text := coalesce(current_setting('erp.user', true),'');
+  adm boolean; prot text[] := array['permcfg','flow','unvoidUsers','revertUsers','auditcfg','trial','docDays','iplock','prodflow','purchcfg'];
+begin
+  adm := r in ('','owner','manager');
+  if TG_OP='DELETE' then
+    if not adm and (OLD.collection in ('staff','auditlog') or (OLD.collection='kv' and OLD.id=any(prot))) then raise exception 'FORBIDDEN'; end if;
+    return OLD;
+  end if;
+  if NEW.collection='staff' and NEW.data ? 'pw' then
+    if coalesce(NEW.data->>'pw','')<>'' and (adm or NEW.id=u) then
+      insert into erp_staff_pw(company_id,username,pw) values(NEW.company_id,NEW.id,NEW.data->>'pw')
+        on conflict(company_id,username) do update set pw=excluded.pw, at=now();
+    end if;
+    NEW.data := NEW.data - 'pw';
+  end if;
+  if not adm then
+    if NEW.collection='staff' then
+      if NEW.id is distinct from u then raise exception 'FORBIDDEN'; end if;
+      -- a user may edit his own profile but never his job / permissions
+      NEW.data := (NEW.data - 'job' - 'perms' - 'role')
+        || jsonb_strip_nulls(jsonb_build_object('job', case when TG_OP='UPDATE' then OLD.data->'job' end,
+                                                'perms', case when TG_OP='UPDATE' then OLD.data->'perms' end,
+                                                'role', case when TG_OP='UPDATE' then OLD.data->'role' end));
+    elsif NEW.collection='kv' and NEW.id=any(prot) then raise exception 'FORBIDDEN';
+    elsif NEW.collection='auditlog' and TG_OP='UPDATE' then raise exception 'FORBIDDEN';
+    end if;
+  end if;
+  return NEW;
+end $$;
