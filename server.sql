@@ -2088,3 +2088,35 @@ begin
   end if;
   return NEW;
 end $$;
+
+-- DA: protect POS/expense/budget settings
+create or replace function erp_docs_guard() returns trigger language plpgsql security definer as $$
+declare r text := coalesce(current_setting('erp.role', true),''); u text := coalesce(current_setting('erp.user', true),'');
+  adm boolean; prot text[] := array['permcfg','flow','unvoidUsers','revertUsers','auditcfg','trial','docDays','iplock','prodflow','purchcfg','posx','expflow','expcats','purchbudget'];
+begin
+  adm := r in ('','owner','manager');
+  if TG_OP='DELETE' then
+    if not adm and (OLD.collection in ('staff','auditlog') or (OLD.collection='kv' and OLD.id=any(prot))) then raise exception 'FORBIDDEN'; end if;
+    return OLD;
+  end if;
+  if NEW.collection='staff' and NEW.data ? 'pw' then
+    if coalesce(NEW.data->>'pw','')<>'' and (adm or NEW.id=u) then
+      insert into erp_staff_pw(company_id,username,pw) values(NEW.company_id,NEW.id,NEW.data->>'pw')
+        on conflict(company_id,username) do update set pw=excluded.pw, at=now();
+    end if;
+    NEW.data := NEW.data - 'pw';
+  end if;
+  if not adm then
+    if NEW.collection='staff' then
+      if NEW.id is distinct from u then raise exception 'FORBIDDEN'; end if;
+      -- a user may edit his own profile but never his job / permissions
+      NEW.data := (NEW.data - 'job' - 'perms' - 'role')
+        || jsonb_strip_nulls(jsonb_build_object('job', case when TG_OP='UPDATE' then OLD.data->'job' end,
+                                                'perms', case when TG_OP='UPDATE' then OLD.data->'perms' end,
+                                                'role', case when TG_OP='UPDATE' then OLD.data->'role' end));
+    elsif NEW.collection='kv' and NEW.id=any(prot) then raise exception 'FORBIDDEN';
+    elsif NEW.collection='auditlog' and TG_OP='UPDATE' then raise exception 'FORBIDDEN';
+    end if;
+  end if;
+  return NEW;
+end $$;
