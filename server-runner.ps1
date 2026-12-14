@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 6
+# RUNNER_VERSION: 7
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 6
+$RunnerVer = 7
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -101,6 +101,7 @@ function Backup {
 }
 function Tail($f, $n) { if (Test-Path $f) { return ((Get-Content $f -Tail $n -ErrorAction SilentlyContinue) -join "`n") } else { return '' } }
 function UpdateDb {
+  KillStuck | Out-Null
   $u = $cfg.sqlUrl; if (-not $u) { throw 'sqlUrl missing - run the setup again' }
   $f = "$Root\server.sql"
   Invoke-WebRequest -Uri ($u + '?v=' + [DateTime]::Now.Ticks) -OutFile $f -UseBasicParsing -TimeoutSec 120
@@ -124,6 +125,28 @@ function SelfUpdate($force) {
   return ('updated to v' + $v)
 }
 function Status { return @{ pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; url = $S.url; heals = $S.heals; last_heal = $S.lastHeal; tunnel_restarts = $S.tunRestarts } }
+function Diag($a) {
+  $r = [ordered]@{}
+  $r.docs = Q "set statement_timeout='60s'; select count(*) || ' rows, ' || pg_size_pretty(pg_total_relation_size('erp_docs')) from erp_docs"
+  $r.collections = Q "set statement_timeout='60s'; select string_agg(c || '=' || n || ' (' || s || ')', ' | ') from (select collection c, count(*) n, pg_size_pretty(sum(pg_column_size(data))::bigint) s from erp_docs group by 1 order by count(*) desc limit 20) x"
+  $r.indexes = Q "select string_agg(indexdef, ' | ') from pg_indexes where tablename='erp_docs'"
+  $r.active = Q "select string_agg(pid || ' ' || coalesce(extract(epoch from now()-query_start)::int,0) || 's ' || state || ' ' || left(regexp_replace(query, '\s+', ' ', 'g'), 90), ' || ') from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and state<>'idle'"
+  $r.fn_new = Q "select coalesce(bool_or(position('materialized' in prosrc)>0),false) from pg_proc where proname='erp_site_items'"
+  $r.roles = Q "select string_agg(rolname || ':' || coalesce(array_to_string(rolconfig, ','), '-'), ' | ') from pg_roles where rolname in ('anon','authenticated','authenticator')"
+  $r.webcache = Q "select string_agg(c.name || '=' || pg_size_pretty(pg_column_size(d.data)::bigint), ' | ') from erp_docs d join erp_companies c on c.id=d.company_id where d.collection='kv' and d.id in ('webcache','website')"
+  $cid = Q "select id from erp_companies where id in (select company_id from erp_docs where collection='kv' and id='website') limit 1"
+  if ($cid) {
+    $r.t_items = Q ("set statement_timeout='90s'; select n || ' items in ' || (extract(epoch from clock_timestamp()-t0)*1000)::int || ' ms' from (select clock_timestamp() t0) a, lateral (select count(*) n from erp_site_items('" + $cid + "'::uuid, (select data->'v' from erp_docs where company_id='" + $cid + "'::uuid and collection='kv' and id='website'))) b")
+    $r.t_list = Q ("set statement_timeout='90s'; select length(x::text) || ' chars in ' || (extract(epoch from clock_timestamp()-t0)*1000)::int || ' ms' from (select clock_timestamp() t0) a, lateral (select erp_site_list('" + $cid + "'::uuid, jsonb_build_object('lim',2)) x) b")
+    $r.t_get2 = Q ("set statement_timeout='90s'; select length(x::text) || ' chars in ' || (extract(epoch from clock_timestamp()-t0)*1000)::int || ' ms' from (select clock_timestamp() t0) a, lateral (select erp_site_get2('" + $cid + "'::uuid) x) b")
+  }
+  return $r
+}
+function KillStuck {
+  $n = Q "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and backend_type='client backend' and state<>'idle' and query_start < now()-interval '60 seconds'"
+  Log ('db: stopped ' + $n + ' stuck requests')
+  return ('stopped ' + $n + ' stuck requests')
+}
 function RunCmd($c) {
   $res = $null; $ok = $true
   try {
@@ -138,6 +161,8 @@ function RunCmd($c) {
       'fix_config' { $res = FixConfig }
       'compact' { $b = Q "select pg_database_size('sho3eb')"; Q 'VACUUM (FULL, ANALYZE) erp_docs' | Out-Null; Q 'VACUUM ANALYZE' | Out-Null; $a = Q "select pg_database_size('sho3eb')"; $res = ('database compacted: ' + [math]::Round([double]$b / 1MB, 1) + ' MB -> ' + [math]::Round([double]$a / 1MB, 1) + ' MB'); Log $res; $S.lastBeat = [DateTime]::MinValue }
       'logs' { $res = @{ run = ($script:Recent -join "`n"); state = ('url=' + $S.url + ' | api=' + $S.apiOk + ' ' + $S['apiErr'] + ' | tunnel=' + $S.tunOk + ' ' + $S['tunErr']); tunnel = (Tail $tlog 25); tunnel_old = (Tail "$tlog.old" 10); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
+      'diag' { $res = Diag $c.args }
+      'kill_stuck' { $res = KillStuck }
       'reboot' { $res = 'rebooting in 20 seconds' }
       default { $ok = $false; $res = 'unknown command' }
     }
