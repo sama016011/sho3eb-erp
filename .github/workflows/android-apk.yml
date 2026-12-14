@@ -9,7 +9,7 @@ on:
         required: false
         default: ''
   schedule:
-    - cron: '23 1 * * *'
+    - cron: '23 */2 * * *'
   push:
     branches: [main, master]
     paths: ['.github/workflows/android-apk.yml']
@@ -67,6 +67,22 @@ jobs:
               h = open('index.html', encoding='utf-8').read()
               U = re.search(r"const DEFAULT_URL='([^']+)'", h).group(1)
               K = re.search(r"const DEFAULT_KEY='([^']+)'", h).group(1)
+              import html as H
+              GR = os.environ.get('GITHUB_REPOSITORY', 'sama016011/sho3eb-erp').split('/')
+              BASE = 'https://%s.github.io/%s/' % (GR[0].lower(), GR[1])
+              TPL = open('icons/seo-tpl.html', encoding='utf-8').read() if os.path.exists('icons/seo-tpl.html') else ''
+              def seoPage(key, site, w, co, name, gsv, gf, d):
+                  t = H.escape(w.get('seoTitle') or name)
+                  ds = H.escape(w.get('seoDesc') or w.get('tagline') or name)
+                  url = BASE + 's/' + key + '/'
+                  cats = ''.join('<li>%s</li>' % H.escape(str(c.get('c', ''))) for c in (d.get('cats') or [])[:60])
+                  meta = ('<meta name="google-site-verification" content="%s">' % gsv) if gsv else ''
+                  page = TPL.replace('@T@', t).replace('@D@', ds).replace('@U@', url).replace('@M@', meta).replace('@K@', json.dumps(site)).replace('@C@', cats).replace('@N@', H.escape(name))
+                  os.makedirs('s/' + key, exist_ok=True)
+                  open('s/%s/index.html' % key, 'w', encoding='utf-8').write(page)
+                  if gf:
+                      open('s/%s/%s' % (key, gf), 'w').write('google-site-verification: ' + gf)
+                  open('s/%s/sitemap.xml' % key, 'w').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>%s</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>\n' % url)
               def post(url, body, key=None):
                   hd = {'Content-Type': 'application/json'}
                   if key:
@@ -108,13 +124,24 @@ jobs:
                           lg = lg.resize((max(1, int(lg.width * r)), max(1, int(lg.height * r))), Image.LANCZOS)
                           icon.paste(lg, ((432 - lg.width) // 2, (432 - lg.height) // 2), lg)
                           icon.save('icons/shop_%s-fg.png' % key)
-                      shops.append({'key': key, 'site': site, 'name': name, 'color': color})
+                      gsv = re.sub(r'[^A-Za-z0-9_-]', '', w.get('gsv') or '')
+                      gf = w.get('gsvFile') or ''
+                      if not re.match(r'^google[0-9a-fA-F]+\.html$', gf):
+                          gf = ''
+                      if TPL:
+                          seoPage(key, site, w, co, name, gsv, gf, d)
+                      shops.append({'key': key, 'site': site, 'name': name, 'color': color, 'gsv': gsv, 'gsvFile': gf, 'seo': (w.get('seoTitle') or '') + '|' + (w.get('seoDesc') or '')})
                       print('store app:', key, name)
                   except Exception as e:
                       print('store skipped:', site, e)
           except Exception as e:
               print('stores failed:', e)
           json.dump(shops, open('icons/shops.json', 'w'), ensure_ascii=False, sort_keys=True)
+          try:
+              urls = ''.join('<url><loc>%ss/%s/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>' % (BASE, s['key']) for s in shops)
+              open('sitemap.xml', 'w').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + urls + '</urlset>\n')
+          except Exception as e:
+              print('sitemap:', e)
           PY
           ls -la icons
           if [ "${{ github.event_name }}" = "schedule" ] && cmp -s icons/shops.json apk/shops.json; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "no store changes"; fi
@@ -1110,6 +1137,6 @@ jobs:
           AT='@'
           git config user.name "sho3eb-bot"
           git config user.email "sho3eb-bot${AT}users.noreply.github.com"
-          git add apk
+          git add apk s sitemap.xml 2>/dev/null || git add apk
           git commit -q -m "Android apps build ${GITHUB_RUN_NUMBER} [skip ci]" || exit 0
           for i in 1 2 3 4; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 6; done
