@@ -1959,3 +1959,18 @@ begin
 end $$;
 revoke execute on function erp_login_guard(text) from public, anon, authenticated;
 select 'cs_fix_ok' as status;
+
+-- ===== CT: website speed — product price/stock lookups without re-copying the cache for every product =====
+create or replace function erp_site_items(_company uuid,_w jsonb) returns table(id text,d jsonb,price numeric,oldp numeric,offer text,qty numeric) language sql security definer stable as $$
+  with v as materialized (select coalesce(erp_site_doc(_company,'kv','webcache')->'v','{}'::jsonb) v),
+  c as materialized (select coalesce(v.v->'price','{}'::jsonb) pr, coalesce(v.v->'old','{}'::jsonb) ol, coalesce(v.v->'offer','{}'::jsonb) ofr, coalesce(v.v->'qty','{}'::jsonb) qt from v),
+  hc as materialized (select coalesce(_w->'hideCats','[]'::jsonb) h)
+  select p.id,p.data,
+    coalesce((c.pr->>p.id)::numeric,(p.data->>'price')::numeric,0),
+    (c.ol->>p.id)::numeric, c.ofr->>p.id,
+    case when coalesce(p.data->>'track','true')='false' or coalesce(p.data->>'kind','sale')='service' then 999999
+      else coalesce((c.qt->>p.id)::numeric,(p.data->>'stock')::numeric,0) end
+  from erp_docs p, c, hc where p.company_id=_company and p.collection='product'
+    and coalesce(p.data->>'active','true')<>'false' and coalesce(p.data->>'raw','false')<>'true' and coalesce(p.data->>'kind','sale') in ('sale','service')
+    and coalesce(p.data->>'web','')<>'hide' and not (hc.h ? coalesce(p.data->>'category','')) $$;
+revoke execute on function erp_site_items(uuid,jsonb) from public, anon, authenticated;
