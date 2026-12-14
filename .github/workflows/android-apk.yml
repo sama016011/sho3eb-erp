@@ -106,11 +106,12 @@ jobs:
                       sup = sv.get('kind') == 'supabase'
                       base = (sv.get('url') or U).rstrip('/') + ('/rest/v1' if sup else '')
                       d = post(base + '/rpc/erp_site_get2', {'_company': res['id']}, sv.get('key') or (K if sup else None)) or {}
-                      if not d.get('published'):
-                          print('store not published:', site)
-                          continue
                       w = d.get('site') or {}
                       co = d.get('company') or {}
+                      if not d.get('published'):
+                          print('store not published (app uses the company name and logo):', site)
+                          w = {}
+                          co = {'name': res.get('name') or site, 'logo': res.get('logo') or ''}
                       name = re.sub(r"[<>&\"'\\]", '', (w.get('name') or co.get('name') or site).strip())[:40] or site
                       color = w.get('color') or '#db2777'
                       if not re.match(r'^#[0-9a-fA-F]{6}$', color):
@@ -128,9 +129,9 @@ jobs:
                       gf = w.get('gsvFile') or ''
                       if not re.match(r'^google[0-9a-fA-F]+\.html$', gf):
                           gf = ''
-                      if TPL:
+                      if TPL and d.get('published'):
                           seoPage(key, site, w, co, name, gsv, gf, d)
-                      shops.append({'key': key, 'site': site, 'name': name, 'color': color, 'gsv': gsv, 'gsvFile': gf, 'seo': (w.get('seoTitle') or '') + '|' + (w.get('seoDesc') or '')})
+                      shops.append({'key': key, 'site': site, 'name': name, 'color': color, 'pub': bool(d.get('published')), 'gsv': gsv, 'gsvFile': gf, 'seo': (w.get('seoTitle') or '') + '|' + (w.get('seoDesc') or '')})
                       print('store app:', key, name)
                   except Exception as e:
                       print('store skipped:', site, e)
@@ -138,7 +139,7 @@ jobs:
               print('stores failed:', e)
           json.dump(shops, open('icons/shops.json', 'w'), ensure_ascii=False, sort_keys=True)
           try:
-              urls = ''.join('<url><loc>%ss/%s/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>' % (BASE, s['key']) for s in shops)
+              urls = ''.join('<url><loc>%ss/%s/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>' % (BASE, s['key']) for s in shops if s.get('pub', True))
               open('sitemap.xml', 'w').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + urls + '</urlset>\n')
           except Exception as e:
               print('sitemap:', e)
