@@ -103,7 +103,7 @@ ARCH=$(uname -m)
 if [ ! -x "$ROOT/bin/postgrest" ]; then
   want='linux-static-x86-64'; [ "$ARCH" = aarch64 ] && want='linux-static-aarch64'
   U=$(curl -s -m 30 -H 'User-Agent: sho3eb-setup' https://api.github.com/repos/PostgREST/postgrest/releases/latest | jq -r --arg w "$want" '.assets[]?.browser_download_url | select(contains($w))' 2>/dev/null | head -n 1 || true)
-  [ -n "$U" ] || U="$PGRST_FALLBACK"
+  [ -n "$U" ] || { U="$PGRST_FALLBACK"; [ "$ARCH" = aarch64 ] && U='https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-aarch64.tar.xz'; }
   curl -fsSL -m 300 "$U" -o /tmp/pgrst.tar.xz
   tar -xJf /tmp/pgrst.tar.xz -C "$ROOT/bin"; rm -f /tmp/pgrst.tar.xz; chmod 755 "$ROOT/bin/postgrest"
 fi
