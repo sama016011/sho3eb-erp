@@ -1943,3 +1943,19 @@ begin
 end $$;
 grant execute on function erp_site_order(uuid,text,jsonb) to anon, authenticated;
 select 'cr_common_ok' as status;
+
+-- ===== CS: fix login guard ("ip" ambiguous when the request has an IP header) =====
+create or replace function erp_login_guard(_u text) returns text language plpgsql security definer as $$
+declare n int; first_at timestamptz; _ip text := erp_req_ip(); m int;
+begin
+  delete from erp_login_fails f where f.at < now() - interval '1 day';
+  select count(*), min(f.at) into n, first_at from erp_login_fails f where f.username=_u and f.at > now() - interval '15 minutes';
+  if n >= 5 then m := greatest(1, ceil(extract(epoch from (first_at + interval '15 minutes' - now()))/60)::int); return 'LOCKED:'||m; end if;
+  if _ip<>'' then
+    select count(*), min(f.at) into n, first_at from erp_login_fails f where f.ip=_ip and f.at > now() - interval '15 minutes';
+    if n >= 30 then m := greatest(1, ceil(extract(epoch from (first_at + interval '15 minutes' - now()))/60)::int); return 'LOCKED:'||m; end if;
+  end if;
+  return null;
+end $$;
+revoke execute on function erp_login_guard(text) from public, anon, authenticated;
+select 'cs_fix_ok' as status;
