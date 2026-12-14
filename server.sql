@@ -1,4 +1,6 @@
 -- Sho3eb ERP local server schema (base + perf + v4 common). Safe to re-run.
+-- CU: before updating, stop requests stuck for more than 2 minutes so the update never waits behind them
+select pg_terminate_backend(pid) from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and backend_type='client backend' and state<>'idle' and query_start < now()-interval '2 minutes';
 
 create extension if not exists pgcrypto;
 
@@ -1974,3 +1976,9 @@ create or replace function erp_site_items(_company uuid,_w jsonb) returns table(
     and coalesce(p.data->>'active','true')<>'false' and coalesce(p.data->>'raw','false')<>'true' and coalesce(p.data->>'kind','sale') in ('sale','service')
     and coalesce(p.data->>'web','')<>'hide' and not (hc.h ? coalesce(p.data->>'category','')) $$;
 revoke execute on function erp_site_items(uuid,jsonb) from public, anon, authenticated;
+
+-- CU: no web request may run longer than 60 seconds (protects the server from runaway queries)
+do $$ begin
+  if exists(select 1 from pg_roles where rolname='anon') then execute 'alter role anon set statement_timeout=''60s'''; end if;
+  if exists(select 1 from pg_roles where rolname='authenticated') then execute 'alter role authenticated set statement_timeout=''60s'''; end if;
+exception when others then null; end $$;
