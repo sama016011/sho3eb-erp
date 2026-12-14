@@ -58,6 +58,35 @@ jobs:
               fg.paste(e2, ((432 - e2.width) // 2, (432 - e2.height) // 2), e2)
               fg.save('icons/%s-fg.png' % k)
           print('icons ok')
+          import os, re, json, base64, io, urllib.request
+          site = open('icons/shop-site.txt').read().strip() if os.path.exists('icons/shop-site.txt') else ''
+          if site:
+              try:
+                  h = open('index.html', encoding='utf-8').read()
+                  U = re.search(r"const DEFAULT_URL='([^']+)'", h).group(1)
+                  K = re.search(r"const DEFAULT_KEY='([^']+)'", h).group(1)
+                  def post(url, body, key=None):
+                      hd = {'Content-Type': 'application/json'}
+                      if key:
+                          hd.update({'apikey': key, 'Authorization': 'Bearer ' + key})
+                      rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers=hd)
+                      return json.loads(urllib.request.urlopen(rq, timeout=90).read())
+                  res = post(U + '/rest/v1/rpc/erp_resolve', {'_key': site}, K)
+                  sv = res.get('server') or {}
+                  sup = sv.get('kind') == 'supabase'
+                  base = (sv.get('url') or U).rstrip('/') + ('/rest/v1' if sup else '')
+                  d = post(base + '/rpc/erp_site_get2', {'_company': res['id']}, sv.get('key') or (K if sup else None)) or {}
+                  logo = (d.get('site') or {}).get('logo') or (d.get('company') or {}).get('logo') or ''
+                  raw = base64.b64decode(logo.split(',', 1)[1]) if logo.startswith('data:') else urllib.request.urlopen(logo, timeout=60).read()
+                  lg = Image.open(io.BytesIO(raw)).convert('RGBA')
+                  icon = Image.new('RGBA', (432, 432), (255, 255, 255, 255))
+                  r = min(270 / lg.width, 270 / lg.height)
+                  lg = lg.resize((max(1, int(lg.width * r)), max(1, int(lg.height * r))), Image.LANCZOS)
+                  icon.paste(lg, ((432 - lg.width) // 2, (432 - lg.height) // 2), lg)
+                  icon.save('icons/shop-fg.png')
+                  print('shop icon = company logo of', site)
+              except Exception as e:
+                  print('shop logo skipped:', e)
           PY
           ls -la icons
       - name: Generate Android project
