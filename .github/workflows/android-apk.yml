@@ -39,6 +39,27 @@ jobs:
             gh release view android-key >/dev/null 2>&1 || gh release create android-key --prerelease --title "APK signing key (do not delete)" --notes "مفتاح توقيع تطبيقات أندرويد — لا تحذفه حتى تعمل التحديثات على الأجهزة المثبّتة."
             gh release upload android-key .keys/sho3eb.keystore --clobber
           fi
+      - name: App icons (same icons shown in company settings)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y -qq fonts-noto-color-emoji >/dev/null 2>&1 || true
+          python3 -m pip install --quiet pillow 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          mkdir -p icons
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont
+          f = ImageFont.truetype('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 109)
+          apps = {'rep': '🚗', 'recv': '📥', 'labels': '🏷️', 'me': '🙋', 'erp': '🏢', 'shop': '🛍️'}
+          for k, e in apps.items():
+              im = Image.new('RGBA', (200, 200), (0, 0, 0, 0))
+              ImageDraw.Draw(im).text((100, 100), e, font=f, embedded_color=True, anchor='mm')
+              im = im.crop(im.getbbox())
+              fg = Image.new('RGBA', (432, 432), (0, 0, 0, 0))
+              e2 = im.resize((200, int(200 * im.height / im.width)), Image.LANCZOS)
+              fg.paste(e2, ((432 - e2.width) // 2, (432 - e2.height) // 2), e2)
+              fg.save('icons/%s-fg.png' % k)
+          print('icons ok')
+          PY
+          ls -la icons
       - name: Generate Android project
         env:
           COMPANY_IN: ${{ github.event.inputs.company }}
@@ -167,6 +188,14 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fg"/></adaptive-icon>
           SRC_EOF
+          # أيقونات كل تطبيق (نفس الأيقونات الظاهرة في إعدادات المنشأة) من مجلد icons/ في المستودع
+          for f in rep recv labels me erp shop; do
+            if [ -f "icons/$f-fg.png" ]; then
+              mkdir -p "$P/app/src/$f/res/drawable-nodpi" "$P/app/src/$f/res/mipmap-anydpi-v26"
+              cp "icons/$f-fg.png" "$P/app/src/$f/res/drawable-nodpi/ic_fgp.png"
+              printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fgp"/></adaptive-icon>' > "$P/app/src/$f/res/mipmap-anydpi-v26/ic_launcher.xml"
+            fi
+          done
           mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
           cat > "$P/app/src/main/java/com/sho3eb/erp/BgJob.java" <<'SRC_EOF'
           package com.sho3eb.erp;
@@ -378,6 +407,111 @@ jobs:
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
                 return "ok";
               } catch (Throwable e) { return "err:" + e.getMessage(); }
+            }
+
+            // ---------- طابعات الاستيكرات: بلوتوث الهاتف (SPP) وطابعات الشبكة (TCP 9100) ----------
+            private static OutputStream pOut; private static java.io.Closeable pSock; private static String pName = "";
+            private boolean btPerm() {
+              if (Build.VERSION.SDK_INT >= 31 && app().checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                Activity a = act(); if (a != null) a.requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 77);
+                return false;
+              }
+              return true;
+            }
+            private static void pClose() { try { if (pSock != null) pSock.close(); } catch (Throwable t) { } pSock = null; pOut = null; pName = ""; }
+            @JavascriptInterface public String btList() {
+              try {
+                if (!btPerm()) return "{\"err\":\"perm\"}";
+                android.bluetooth.BluetoothAdapter ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+                if (ad == null) return "{\"err\":\"nobt\"}";
+                if (!ad.isEnabled()) return "{\"err\":\"off\"}";
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (android.bluetooth.BluetoothDevice d : ad.getBondedDevices()) {
+                  org.json.JSONObject o = new org.json.JSONObject();
+                  o.put("name", d.getName() == null ? "" : d.getName()); o.put("addr", d.getAddress());
+                  o.put("cls", d.getBluetoothClass() == null ? 0 : d.getBluetoothClass().getMajorDeviceClass());
+                  arr.put(o);
+                }
+                return "{\"list\":" + arr.toString() + "}";
+              } catch (Throwable t) { return "{\"err\":" + org.json.JSONObject.quote(String.valueOf(t.getMessage())) + "}"; }
+            }
+            @JavascriptInterface public void btSettings() {
+              try { Intent i = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); app().startActivity(i); } catch (Throwable t) { }
+            }
+            @JavascriptInterface public String btConnect(String addr) {
+              try {
+                if (!btPerm()) return "perm";
+                pClose();
+                android.bluetooth.BluetoothAdapter ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+                android.bluetooth.BluetoothDevice d = ad.getRemoteDevice(addr);
+                try { ad.cancelDiscovery(); } catch (Throwable t) { }
+                java.util.UUID spp = java.util.UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+                android.bluetooth.BluetoothSocket s;
+                try { s = d.createRfcommSocketToServiceRecord(spp); s.connect(); }
+                catch (Throwable e1) { s = d.createInsecureRfcommSocketToServiceRecord(spp); s.connect(); }
+                pSock = s; pOut = s.getOutputStream(); pName = d.getName() == null ? addr : d.getName();
+                return "ok";
+              } catch (Throwable t) { pClose(); return "err:" + t.getMessage(); }
+            }
+            @JavascriptInterface public String netConnect(String host, int port) {
+              try {
+                pClose();
+                java.net.Socket s = new java.net.Socket();
+                s.connect(new java.net.InetSocketAddress(host, port > 0 ? port : 9100), 4000);
+                s.setSoTimeout(8000);
+                pSock = s; pOut = s.getOutputStream(); pName = host;
+                return "ok";
+              } catch (Throwable t) { pClose(); return "err:" + t.getMessage(); }
+            }
+            @JavascriptInterface public String pWrite(String b64) {
+              try { if (pOut == null) return "closed"; pOut.write(Base64.decode(b64, Base64.DEFAULT)); pOut.flush(); return "ok"; }
+              catch (Throwable t) { pClose(); return "err:" + t.getMessage(); }
+            }
+            @JavascriptInterface public String pStatus() { return pOut == null ? "" : pName; }
+            @JavascriptInterface public void pDisconnect() { pClose(); }
+            @JavascriptInterface public String netScan(int port) {
+              try {
+                String ip = null;
+                for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                  if (!ni.isUp() || ni.isLoopback()) continue;
+                  for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) { ip = a.getHostAddress(); break; }
+                  }
+                  if (ip != null) break;
+                }
+                if (ip == null) return "{\"err\":\"nonet\"}";
+                final String pre = ip.substring(0, ip.lastIndexOf('.') + 1);
+                final int pt = port > 0 ? port : 9100;
+                final List<String> found = java.util.Collections.synchronizedList(new ArrayList<String>());
+                java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(48);
+                for (int i = 1; i < 255; i++) {
+                  final String h = pre + i;
+                  ex.submit(() -> { try (java.net.Socket s = new java.net.Socket()) { s.connect(new java.net.InetSocketAddress(h, pt), 400); found.add(h); } catch (Throwable t) { } });
+                }
+                ex.shutdown();
+                ex.awaitTermination(12, java.util.concurrent.TimeUnit.SECONDS);
+                org.json.JSONArray arr = new org.json.JSONArray();
+                synchronized (found) { for (String f : found) arr.put(f); }
+                return "{\"me\":\"" + ip + "\",\"list\":" + arr.toString() + "}";
+              } catch (Throwable t) { return "{\"err\":" + org.json.JSONObject.quote(String.valueOf(t.getMessage())) + "}"; }
+            }
+
+            // ---------- اختصار على الشاشة الرئيسية باسم وشعار الشركة ----------
+            @JavascriptInterface public String pinShortcut(String id, String label, String b64png) {
+              try {
+                android.content.pm.ShortcutManager sm = app().getSystemService(android.content.pm.ShortcutManager.class);
+                if (sm == null || !sm.isRequestPinShortcutSupported()) return "unsupported";
+                byte[] b = Base64.decode(b64png, Base64.DEFAULT);
+                android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
+                Intent it = app().getPackageManager().getLaunchIntentForPackage(app().getPackageName());
+                if (it == null) return "nolaunch";
+                it.setAction(Intent.ACTION_MAIN);
+                android.content.pm.ShortcutInfo si = new android.content.pm.ShortcutInfo.Builder(app(), id)
+                  .setShortLabel(label).setLongLabel(label)
+                  .setIcon(android.graphics.drawable.Icon.createWithAdaptiveBitmap(bm))
+                  .setIntent(it).build();
+                return sm.requestPinShortcut(si, null) ? "ok" : "fail";
+              } catch (Throwable t) { return "err:" + t.getMessage(); }
             }
 
             // ---------- الطباعة ----------
