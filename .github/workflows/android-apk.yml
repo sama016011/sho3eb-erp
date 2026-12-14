@@ -8,6 +8,8 @@ on:
         description: 'رمز شركة افتراضي (اختياري — التنزيل من إعدادات الشركة يضمّن الرمز تلقائيًا)'
         required: false
         default: ''
+  schedule:
+    - cron: '23 1 * * *'
   push:
     branches: [main, master]
     paths: ['.github/workflows/android-apk.yml']
@@ -40,6 +42,7 @@ jobs:
             gh release upload android-key .keys/sho3eb.keystore --clobber
           fi
       - name: App icons (same icons shown in company settings)
+        id: ic
         continue-on-error: true
         run: |
           sudo apt-get install -y -qq fonts-noto-color-emoji >/dev/null 2>&1 || true
@@ -59,37 +62,64 @@ jobs:
               fg.save('icons/%s-fg.png' % k)
           print('icons ok')
           import os, re, json, base64, io, urllib.request
-          site = open('icons/shop-site.txt').read().strip() if os.path.exists('icons/shop-site.txt') else ''
-          if site:
+          shops = []
+          try:
+              h = open('index.html', encoding='utf-8').read()
+              U = re.search(r"const DEFAULT_URL='([^']+)'", h).group(1)
+              K = re.search(r"const DEFAULT_KEY='([^']+)'", h).group(1)
+              def post(url, body, key=None):
+                  hd = {'Content-Type': 'application/json'}
+                  if key:
+                      hd.update({'apikey': key, 'Authorization': 'Bearer ' + key})
+                  rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers=hd)
+                  return json.loads(urllib.request.urlopen(rq, timeout=90).read())
+              keys = []
               try:
-                  h = open('index.html', encoding='utf-8').read()
-                  U = re.search(r"const DEFAULT_URL='([^']+)'", h).group(1)
-                  K = re.search(r"const DEFAULT_KEY='([^']+)'", h).group(1)
-                  def post(url, body, key=None):
-                      hd = {'Content-Type': 'application/json'}
-                      if key:
-                          hd.update({'apikey': key, 'Authorization': 'Bearer ' + key})
-                      rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers=hd)
-                      return json.loads(urllib.request.urlopen(rq, timeout=90).read())
-                  res = post(U + '/rest/v1/rpc/erp_resolve', {'_key': site}, K)
-                  sv = res.get('server') or {}
-                  sup = sv.get('kind') == 'supabase'
-                  base = (sv.get('url') or U).rstrip('/') + ('/rest/v1' if sup else '')
-                  d = post(base + '/rpc/erp_site_get2', {'_company': res['id']}, sv.get('key') or (K if sup else None)) or {}
-                  logo = (d.get('site') or {}).get('logo') or (d.get('company') or {}).get('logo') or ''
-                  raw = base64.b64decode(logo.split(',', 1)[1]) if logo.startswith('data:') else urllib.request.urlopen(logo, timeout=60).read()
-                  lg = Image.open(io.BytesIO(raw)).convert('RGBA')
-                  icon = Image.new('RGBA', (432, 432), (255, 255, 255, 255))
-                  r = min(270 / lg.width, 270 / lg.height)
-                  lg = lg.resize((max(1, int(lg.width * r)), max(1, int(lg.height * r))), Image.LANCZOS)
-                  icon.paste(lg, ((432 - lg.width) // 2, (432 - lg.height) // 2), lg)
-                  icon.save('icons/shop-fg.png')
-                  print('shop icon = company logo of', site)
+                  keys = post(U + '/rest/v1/rpc/erp_shop_list', {}, K) or []
               except Exception as e:
-                  print('shop logo skipped:', e)
+                  print('shop list:', e)
+              if os.path.exists('icons/shop-site.txt'):
+                  keys += [x.strip() for x in open('icons/shop-site.txt').read().split() if x.strip()]
+              for site in sorted(set(keys)):
+                  try:
+                      key = re.sub(r'[^a-z0-9]', '', site.lower())
+                      if not key:
+                          continue
+                      res = post(U + '/rest/v1/rpc/erp_resolve', {'_key': site}, K)
+                      sv = res.get('server') or {}
+                      sup = sv.get('kind') == 'supabase'
+                      base = (sv.get('url') or U).rstrip('/') + ('/rest/v1' if sup else '')
+                      d = post(base + '/rpc/erp_site_get2', {'_company': res['id']}, sv.get('key') or (K if sup else None)) or {}
+                      if not d.get('published'):
+                          print('store not published:', site)
+                          continue
+                      w = d.get('site') or {}
+                      co = d.get('company') or {}
+                      name = re.sub(r"[<>&\"'\\]", '', (w.get('name') or co.get('name') or site).strip())[:40] or site
+                      color = w.get('color') or '#db2777'
+                      if not re.match(r'^#[0-9a-fA-F]{6}$', color):
+                          color = '#db2777'
+                      logo = w.get('logo') or co.get('logo') or ''
+                      if logo:
+                          raw = base64.b64decode(logo.split(',', 1)[1]) if logo.startswith('data:') else urllib.request.urlopen(logo, timeout=60).read()
+                          lg = Image.open(io.BytesIO(raw)).convert('RGBA')
+                          icon = Image.new('RGBA', (432, 432), (255, 255, 255, 255))
+                          r = min(270 / lg.width, 270 / lg.height)
+                          lg = lg.resize((max(1, int(lg.width * r)), max(1, int(lg.height * r))), Image.LANCZOS)
+                          icon.paste(lg, ((432 - lg.width) // 2, (432 - lg.height) // 2), lg)
+                          icon.save('icons/shop_%s-fg.png' % key)
+                      shops.append({'key': key, 'site': site, 'name': name, 'color': color})
+                      print('store app:', key, name)
+                  except Exception as e:
+                      print('store skipped:', site, e)
+          except Exception as e:
+              print('stores failed:', e)
+          json.dump(shops, open('icons/shops.json', 'w'), ensure_ascii=False, sort_keys=True)
           PY
           ls -la icons
+          if [ "${{ github.event_name }}" = "schedule" ] && cmp -s icons/shops.json apk/shops.json; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "no store changes"; fi
       - name: Generate Android project
+        if: steps.ic.outputs.skip != '1'
         env:
           COMPANY_IN: ${{ github.event.inputs.company }}
         run: |
@@ -149,6 +179,8 @@ jobs:
               me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'APP', '"me"'; buildConfigField 'String', 'COLOR', '"#1d4ed8"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
               shop { dimension 'app'; applicationIdSuffix '.shop'; resValue 'string', 'app_name', 'المتجر'; resValue 'color', 'ic_bg', '#db2777'; buildConfigField 'String', 'APP', '"shop"'; buildConfigField 'String', 'COLOR', '"#db2777"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               erp { dimension 'app'; applicationIdSuffix '.erp'; resValue 'string', 'app_name', 'Sho3eb ERP'; resValue 'color', 'ic_bg', '#0f172a'; buildConfigField 'String', 'APP', '""'; buildConfigField 'String', 'COLOR', '"#0f172a"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
+              def shopsF = rootProject.file('shops.json')
+              if (shopsF.exists()) { new groovy.json.JsonSlurper().parse(shopsF).each { s -> create('shop_' + s.key) { dimension 'app'; applicationIdSuffix '.shop.' + s.key; resValue 'string', 'app_name', s.name; resValue 'color', 'ic_bg', s.color; buildConfigField 'String', 'APP', '"shop"'; buildConfigField 'String', 'COLOR', '"' + s.color + '"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false'; buildConfigField 'String', 'CODE', '"' + s.site + '"' } } }
             }
             buildTypes { release { signingConfig signingConfigs.rel; minifyEnabled false } }
             compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
@@ -225,6 +257,7 @@ jobs:
               printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fgp"/></adaptive-icon>' > "$P/app/src/$f/res/mipmap-anydpi-v26/ic_launcher.xml"
             fi
           done
+          if [ -f icons/shops.json ]; then cp icons/shops.json "$P/shops.json"; for k in $(python3 -c "import json;print(' '.join(s['key'] for s in json.load(open('icons/shops.json'))))"); do if [ -f "icons/shop_$k-fg.png" ]; then f="shop_$k"; mkdir -p "$P/app/src/$f/res/drawable-nodpi" "$P/app/src/$f/res/mipmap-anydpi-v26"; cp "icons/shop_$k-fg.png" "$P/app/src/$f/res/drawable-nodpi/ic_fgp.png"; printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fgp"/></adaptive-icon>' > "$P/app/src/$f/res/mipmap-anydpi-v26/ic_launcher.xml"; fi; done; fi
           mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
           cat > "$P/app/src/main/java/com/sho3eb/erp/BgJob.java" <<'SRC_EOF'
           package com.sho3eb.erp;
@@ -1049,14 +1082,17 @@ jobs:
           }
           SRC_EOF
       - name: Build APKs
+        if: steps.ic.outputs.skip != '1'
         run: |
           set -e
           cd _android
           gradle assembleRelease --no-daemon --console=plain --warning-mode=none
           mkdir -p ../dist
           for f in rep recv labels me erp shop; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
+          if [ -f shops.json ]; then for k in $(python3 -c "import json;print(' '.join(s['key'] for s in json.load(open('shops.json'))))"); do cp "app/build/outputs/apk/shop_$k/release/app-shop_$k-release.apk" "../dist/sho3eb-shop-$k.apk" || true; done; fi
           ls -la ../dist
       - name: Publish release (android-latest)
+        if: steps.ic.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1064,10 +1100,12 @@ jobs:
           gh release upload android-latest dist/*.apk --clobber
           gh release edit android-latest --notes "آخر تحديث: $(date -u +'%Y-%m-%d %H:%M') UTC — البناء رقم ${GITHUB_RUN_NUMBER} — ${BASE} — للتنزيل المرتبط بالشركة استخدم إعدادات الشركة في البرنامج."
       - name: Publish to site folder apk/ (company-bound downloads)
+        if: steps.ic.outputs.skip != '1'
         run: |
           set -e
           mkdir -p apk
           cp dist/*.apk apk/
+          cp icons/shops.json apk/shops.json 2>/dev/null || true
           printf '{"v":%s,"t":"%s"}\n' "$GITHUB_RUN_NUMBER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > apk/version.json
           AT='@'
           git config user.name "sho3eb-bot"
