@@ -229,6 +229,7 @@ jobs:
             <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
             <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
             <uses-permission android:name="android.permission.VIBRATE"/>
+            <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <uses-permission android:name="android.permission.WAKE_LOCK"/>
             <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -407,6 +408,14 @@ jobs:
 
             // ---------- الصوت: تحويل الكلام إلى نص + القراءة الصوتية ----------
             private static TextToSpeech tts; private static boolean ttsReady;
+            // ---------- بصمة الحضور: معرّف الجهاز + التحقق الحيوي (بصمة الإصبع/الوجه) ----------
+            @JavascriptInterface public String deviceId() { try { return Settings.Secure.getString(app().getContentResolver(), Settings.Secure.ANDROID_ID); } catch (Throwable e) { return ""; } }
+            @JavascriptInterface public boolean bioAuth(final String title) {
+              final Activity a = act();
+              if (!(a instanceof MainActivity)) return false;
+              a.runOnUiThread(() -> ((MainActivity) a).bio(title));
+              return true;
+            }
             @JavascriptInterface public boolean listen(final String lang) {
               final Activity a = act();
               if (!(a instanceof MainActivity)) return false;
@@ -970,7 +979,7 @@ jobs:
               if (Build.VERSION.SDK_INT >= 33) perms.add("android.permission.POST_NOTIFICATIONS");
               if (Build.VERSION.SDK_INT < 29) perms.add("android.permission.WRITE_EXTERNAL_STORAGE");
               perms.add("android.permission.RECORD_AUDIO");
-              if (BuildConfig.APP.equals("rep") || BuildConfig.APP.isEmpty()) { perms.add("android.permission.ACCESS_FINE_LOCATION"); perms.add("android.permission.ACCESS_COARSE_LOCATION"); }
+              if (BuildConfig.APP.equals("rep") || BuildConfig.APP.equals("me") || BuildConfig.APP.equals("erp") || BuildConfig.APP.isEmpty()) { perms.add("android.permission.ACCESS_FINE_LOCATION"); perms.add("android.permission.ACCESS_COARSE_LOCATION"); }
               requestPermissions(perms.toArray(new String[0]), 2);
               pendingTag = tagOf(getIntent());
               w.loadUrl(Co.startUrl(this, 0));
@@ -994,6 +1003,22 @@ jobs:
               try { startActivityForResult(it, VR); }
               catch (Exception e) { w.evaluateJavascript("window.toast&&toast('التعرف على الصوت غير متاح — ثبّت تطبيق Google')", null); }
             }
+
+            @android.annotation.SuppressLint("NewApi")
+            void bio(String title) {
+              if (android.os.Build.VERSION.SDK_INT < 28) { bioDone(false, "requires Android 9+"); return; }
+              try {
+                android.hardware.biometrics.BiometricPrompt p = new android.hardware.biometrics.BiometricPrompt.Builder(this)
+                    .setTitle(title == null || title.isEmpty() ? "تأكيد البصمة" : title)
+                    .setNegativeButton("إلغاء", getMainExecutor(), (dlg, which) -> bioDone(false, "cancelled"))
+                    .build();
+                p.authenticate(new android.os.CancellationSignal(), getMainExecutor(), new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                  @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r) { bioDone(true, ""); }
+                  @Override public void onAuthenticationError(int code, CharSequence msg) { bioDone(false, String.valueOf(msg)); }
+                });
+              } catch (Throwable e) { bioDone(false, String.valueOf(e.getMessage())); }
+            }
+            void bioDone(boolean ok, String msg) { if (w != null) w.evaluateJavascript("window.bioResult&&bioResult(" + ok + "," + JSONObject.quote(msg == null ? "" : msg) + ")", null); }
 
             @Override protected void onActivityResult(int rq, int rc, Intent d) {
               if (rq == VR) {
