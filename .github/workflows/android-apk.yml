@@ -77,6 +77,8 @@ jobs:
                   url = BASE + 's/' + key + '/'
                   cats = ''.join('<li>%s</li>' % H.escape(str(c.get('c', ''))) for c in (d.get('cats') or [])[:60])
                   meta = ('<meta name="google-site-verification" content="%s">' % gsv) if gsv else ''
+                  if w.get('noindex'):
+                      meta += '<meta name="robots" content="noindex,nofollow,noarchive">'
                   page = TPL.replace('@T@', t).replace('@D@', ds).replace('@U@', url).replace('@M@', meta).replace('@K@', json.dumps(site)).replace('@C@', cats).replace('@N@', H.escape(name))
                   os.makedirs('s/' + key, exist_ok=True)
                   open('s/%s/index.html' % key, 'w', encoding='utf-8').write(page)
@@ -131,7 +133,7 @@ jobs:
                           gf = ''
                       if TPL and d.get('published'):
                           seoPage(key, site, w, co, name, gsv, gf, d)
-                      shops.append({'key': key, 'site': site, 'name': name, 'color': color, 'pub': bool(d.get('published')), 'gsv': gsv, 'gsvFile': gf, 'seo': (w.get('seoTitle') or '') + '|' + (w.get('seoDesc') or '')})
+                      shops.append({'key': key, 'site': site, 'name': name, 'color': color, 'pub': bool(d.get('published')), 'gsv': gsv, 'gsvFile': gf, 'noidx': bool(w.get('noindex')), 'seo': (w.get('seoTitle') or '') + '|' + (w.get('seoDesc') or '') + ('|noindex' if w.get('noindex') else '')})
                       print('store app:', key, name)
                   except Exception as e:
                       print('store skipped:', site, e)
@@ -139,7 +141,7 @@ jobs:
               print('stores failed:', e)
           json.dump(shops, open('icons/shops.json', 'w'), ensure_ascii=False, sort_keys=True)
           try:
-              urls = ''.join('<url><loc>%ss/%s/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>' % (BASE, s['key']) for s in shops if s.get('pub', True))
+              urls = ''.join('<url><loc>%ss/%s/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>' % (BASE, s['key']) for s in shops if s.get('pub', True) and not s.get('noidx'))
               open('sitemap.xml', 'w').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + urls + '</urlset>\n')
           except Exception as e:
               print('sitemap:', e)
