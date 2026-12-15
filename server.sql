@@ -2223,3 +2223,32 @@ begin
   return NEW;
 end $$;
 
+
+-- ===== DH: fingerprint enrollment lock (phone attendance) =====
+-- fingerprint enrollment lock + phone-attendance settings protection
+create or replace function erp_bio_guard() returns trigger language plpgsql security definer as $$
+declare r text := coalesce(current_setting('erp.role', true),''); u text := coalesce(current_setting('erp.user', true),'');
+  col text; rid text; cid uuid; ap jsonb; isap boolean;
+begin
+  if TG_OP='DELETE' then col:=OLD.collection; rid:=OLD.id; cid:=OLD.company_id; else col:=NEW.collection; rid:=NEW.id; cid:=NEW.company_id; end if;
+  if not (col in ('hr_bio','hr_punch') or (col='kv' and rid='mobatt')) or r in ('','owner') then
+    if TG_OP='DELETE' then return OLD; else return NEW; end if;
+  end if;
+  select data->'approvers' into ap from erp_docs where company_id=cid and collection='kv' and id='mobatt';
+  isap := coalesce(jsonb_typeof(ap)='array' and ap ? u, false);
+  if col='hr_punch' then
+    -- the punch log is append-only for everyone except managers / fingerprint approvers
+    if TG_OP='INSERT' or r='manager' or isap then if TG_OP='DELETE' then return OLD; else return NEW; end if; end if;
+    raise exception 'FORBIDDEN: سجل البصمات لا يُعدَّل';
+  end if;
+  if col='kv' then
+    if r='manager' or isap then if TG_OP='DELETE' then return OLD; else return NEW; end if; end if;
+    raise exception 'FORBIDDEN: إعدادات بصمة الهاتف لمسؤول البصمات فقط';
+  end if;
+  -- hr_bio: first enrollment is free, any later change / delete only by a fingerprint approver
+  if TG_OP='INSERT' or isap then if TG_OP='DELETE' then return OLD; else return NEW; end if; end if;
+  raise exception 'BIO_LOCKED: البصمة الأساسية مسجّلة ولا يغيّرها إلا مسؤول البصمات';
+end $$;
+drop trigger if exists erp_bio_guard on erp_docs;
+create trigger erp_bio_guard before insert or update or delete on erp_docs for each row execute function erp_bio_guard();
+
