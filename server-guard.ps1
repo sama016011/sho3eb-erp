@@ -1,4 +1,4 @@
-# GUARD_VERSION: 1
+# GUARD_VERSION: 2
 # ============================================================
 # Sho3eb ERP - server guard (independent watchdog, runs every 3 minutes as SYSTEM)
 # - repairs a damaged runner file (restores the previous copy or downloads a verified one)
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$GuardVer = 1
+$GuardVer = 2
 $Task = 'Sho3eb Server'
 function GLog($t) {
   $f = "$Root\logs\guard.log"
@@ -78,7 +78,7 @@ try {
   # 3) runner process alive and not stuck
   $alive = "$Root\runner.alive"; $age = -1
   if (Test-Path $alive) { $age = [int]((Get-Date) - (Get-Item $alive).LastWriteTime).TotalSeconds }
-  $procs = RunnerProcs
+  $procs = @(RunnerProcs)
   $st.runner_age = $age; $st.runner_procs = $procs.Count; $st.runner_ver = (RunnerVer "$Root\run.ps1")
   if ($procs.Count -eq 0) { RestartRunner 'not running'; $st.actions += 'runner started' }
   elseif ($age -gt 1200) { RestartRunner ('stuck for ' + $age + 's'); $st.actions += 'runner restarted (stuck)' }

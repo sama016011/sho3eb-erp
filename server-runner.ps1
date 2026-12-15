@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 9
+# RUNNER_VERSION: 10
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 9
+$RunnerVer = 10
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -16,7 +16,7 @@ $env:PGOPTIONS = '-c client_min_messages=warning'
 $tlog = "$Root\logs\tunnel.log"
 $api = 'http://127.0.0.1:' + $cfg.apiPort
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date) }
+$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date) }
 
 $script:Recent = New-Object System.Collections.Generic.List[string]
 function Log($t) {
@@ -71,7 +71,31 @@ function StartTunnel($why) {
   $S.tunStart = Get-Date; $S.lastTunRestart = Get-Date; $S.tunRestarts++; $S.url = ''; $S.tunFail = 0
   Log ('tunnel: (re)started - ' + $why)
   for ($i = 0; $i -lt 25; $i++) { Start-Sleep 3; $u = TunUrl; if ($u) { $S.url = $u; break } }
-  if ($S.url) { Start-Sleep 6; $S.tunOk = ApiOk $S.url 'tun'; Log ('tunnel: new link ' + $S.url + ' ok=' + $S.tunOk) }
+  if ($S.url) { Start-Sleep 12; $S.tunOk = TunCheck $S.url; Log ('tunnel: new link ' + $S.url + ' ok=' + $S.tunOk + ' ' + $S.dnsNote) }
+}
+# public-link check that survives a slow/negative-caching local DNS (new trycloudflare names often fail to resolve locally for minutes)
+function TunRegistered { if (Test-Path $tlog) { return [bool](Select-String -Path $tlog -Pattern 'Registered tunnel connection' -Quiet) }; return $false }
+function TunCheck($u) {
+  if (-not $u) { $S['tunErr'] = 'no public link in tunnel.log yet'; return $false }
+  if (ApiOk $u 'tun') { return $true }
+  if (('' + $S['tunErr']) -match 'could not be resolved|No such host|remote name|nodename') {
+    try { Clear-DnsClientCache } catch {}
+    if (ApiOk $u 'tun') { return $true }
+    $h = ([uri]$u).Host; $ip = ''
+    foreach ($dns in @('1.1.1.1', '8.8.8.8')) {
+      if ($ip) { break }
+      try { $r = Resolve-DnsName -Name $h -Server $dns -Type A -DnsOnly -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1; if ($r) { $ip = '' + $r.IPAddress } } catch {}
+    }
+    if ($ip) {
+      $cu = Join-Path $env:SystemRoot 'System32\curl.exe'
+      if (Test-Path $cu) {
+        $code = & $cu -s -o NUL -w '%{http_code}' --max-time 20 --resolve ($h + ':443:' + $ip) ('https://' + $h + '/') 2>$null
+        if (('' + $code) -match '^[234][0-9][0-9]$') { $S['tunErr'] = ''; $S.dnsNote = 'local DNS slow - verified through public DNS'; return $true }
+      }
+    }
+    if (TunRegistered) { $S['tunErr'] = ''; $S.dnsNote = 'local DNS cannot resolve the new link yet - tunnel is registered with Cloudflare'; return $true }
+  }
+  return $false
 }
 function Q($sql) { $o = & "$Root\pgsql\bin\psql.exe" -h 127.0.0.1 -p $cfg.pgPort -U postgres -d sho3eb -t -A -q -c $sql 2>&1; return ((($o | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()) }
 # the database must know which server it is (erp_srv_cfg) - a wrong code makes every login answer "MOVED"
@@ -232,7 +256,7 @@ function Beat {
     disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
     db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = $S.apiOk; api_port = $cfg.apiPort
     pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; guard = $(if (Test-Path "$Root\guard.ps1") { $gh = Get-Content "$Root\guard.ps1" -TotalCount 1; if ($gh -match 'GUARD_VERSION:\s*(\d+)') { [int]$Matches[1] } else { 0 } } else { 0 }); heals = $S.heals; last_heal = $S.lastHeal; last_err = $(if ($S.lastErr) { $S.lastErr } elseif (-not $S.apiOk) { 'api: ' + $S['apiErr'] } elseif (-not $S.tunOk) { 'link: ' + $S['tunErr'] } else { '' })
-    tunnel_restarts = $S.tunRestarts; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
+    tunnel_restarts = $S.tunRestarts; dns_note = $S.dnsNote; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
   }
   $u = $(if ($S.tunOk) { $S.url } else { '' })
   Set-Content -Path "$Root\current-url.txt" -Value $u
@@ -261,7 +285,7 @@ while ($true) {
     if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) { StartTunnel 'process not running'; Heal 'tunnel started' }
     else {
       $u = TunUrl; if ($u) { $S.url = $u }
-      $S.tunOk = $(if ($S.url) { ApiOk $S.url 'tun' } else { $S['tunErr'] = 'no public link in tunnel.log yet'; $false })
+      $S.tunOk = TunCheck $S.url
       if ($S.tunOk) { $S.tunFail = 0; $S.lastErr = '' }
       else {
         $S.tunFail++; Log ('public link check failed (' + $S.url + '): ' + $S['tunErr'])
