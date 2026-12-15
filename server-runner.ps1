@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 7
+# RUNNER_VERSION: 8
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,7 +8,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 7
+$RunnerVer = 8
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -163,6 +163,81 @@ function RunCmd($c) {
       'logs' { $res = @{ run = ($script:Recent -join "`n"); state = ('url=' + $S.url + ' | api=' + $S.apiOk + ' ' + $S['apiErr'] + ' | tunnel=' + $S.tunOk + ' ' + $S['tunErr']); tunnel = (Tail $tlog 25); tunnel_old = (Tail "$tlog.old" 10); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
       'diag' { $res = Diag $c.args }
       'kill_stuck' { $res = KillStuck }
+      'purge' { $cid = '' + $c.args.company; if ($cid -notmatch '^[0-9a-fA-F-]{36}      'reboot' { $res = 'rebooting in 20 seconds' }
+      default { $ok = $false; $res = 'unknown command' }
+    }
+  } catch { $ok = $false; $res = ('' + $_) }
+  try { MainRpc 'erp_server_cmd_done' @{ _code = $cfg.code; _secret = $cfg.secret; _id = $c.id; _ok = $ok; _result = @{ v = $res } } | Out-Null } catch { Log ('cmd report error: ' + $_) }
+  Log ('cmd ' + $c.cmd + ' ok=' + $ok)
+  if ($c.cmd -eq 'reboot' -and $ok) { Start-Sleep 3; shutdown.exe /r /t 20 /c "Sho3eb server restart requested from the admin panel" }
+  if ($c.cmd -eq 'update_runner' -and $ok -and ('' + $res) -like 'updated*') { exit 3 }
+}
+function Beat {
+  $os = Get-CimInstance Win32_OperatingSystem
+  $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+  $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+  $db = & "$Root\pgsql\bin\psql.exe" -h 127.0.0.1 -p $cfg.pgPort -U postgres -d sho3eb -t -A -c "select pg_database_size('sho3eb')" 2>$null
+  $dbn = 0; [double]::TryParse(("" + $db).Trim(), [ref]$dbn) | Out-Null
+  $lb = Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $specs = @{
+    host = $env:COMPUTERNAME; os = $os.Caption; cpu = ("" + $cpu.Name).Trim(); cores = $cpu.NumberOfLogicalProcessors
+    ram_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1); ram_free_gb = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
+    disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
+    db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = $S.apiOk; api_port = $cfg.apiPort
+    pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; heals = $S.heals; last_heal = $S.lastHeal; last_err = $(if ($S.lastErr) { $S.lastErr } elseif (-not $S.apiOk) { 'api: ' + $S['apiErr'] } elseif (-not $S.tunOk) { 'link: ' + $S['tunErr'] } else { '' })
+    tunnel_restarts = $S.tunRestarts; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
+  }
+  $u = $(if ($S.tunOk) { $S.url } else { '' })
+  Set-Content -Path "$Root\current-url.txt" -Value $u
+  MainRpc 'erp_server_beat' @{ _code = $cfg.code; _secret = $cfg.secret; _url = $u; _specs = $specs } | Out-Null
+  $S.lastBeat = Get-Date
+  try { $cmds = MainRpc 'erp_server_cmd_take' @{ _code = $cfg.code; _secret = $cfg.secret }; foreach ($c in @($cmds)) { if ($c -and $c.cmd) { RunCmd $c } } } catch { if (('' + $_) -notmatch 'erp_server_cmd_take|PGRST202|404') { Log ('cmd poll error: ' + $_) } }
+}
+
+# only one runner at a time (named lock; a second copy simply exits)
+$script:Lock = New-Object System.Threading.Mutex($false, 'Global\Sho3ebServerRunner')
+$got = $false; try { $got = $script:Lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) { exit 0 }
+Log ('runner v' + $RunnerVer + ' started')
+while ($true) {
+  try {
+    # 1) database
+    $S.pgOk = PgOk
+    if (-not $S.pgOk) { $S.pgFail++; Start-Service -Name 'sho3eb-pg' -ErrorAction SilentlyContinue; if ($S.pgFail -ge 3) { StartDb; Heal 'database restarted'; $S.pgFail = 0 } ; $S.pgOk = PgOk } else { $S.pgFail = 0 }
+    # 2) local API
+    if (-not (Get-Process postgrest -ErrorAction SilentlyContinue)) { StartApi; Heal 'api started' }
+    $S.apiOk = ApiOk $api 'api'
+    if (-not $S.apiOk) { Log ('api check failed: ' + $S['apiErr']); $S.apiFail++; if ($S.apiFail -ge 2) { StartApi; Heal 'api restarted'; $S.apiFail = 0; $S.apiOk = ApiOk $api 'api' } } else { $S.apiFail = 0 }
+    # 3) public link (Cloudflare tunnel)
+    if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) { StartTunnel 'process not running'; Heal 'tunnel started' }
+    else {
+      $u = TunUrl; if ($u) { $S.url = $u }
+      $S.tunOk = $(if ($S.url) { ApiOk $S.url 'tun' } else { $S['tunErr'] = 'no public link in tunnel.log yet'; $false })
+      if ($S.tunOk) { $S.tunFail = 0; $S.lastErr = '' }
+      else {
+        $S.tunFail++; Log ('public link check failed (' + $S.url + '): ' + $S['tunErr'])
+        $age = ((Get-Date) - $S.tunStart).TotalSeconds
+        $since = ((Get-Date) - $S.lastTunRestart).TotalSeconds
+        $wait = $(if ($S.tunRestarts -gt 8) { 600 } elseif ($S.tunRestarts -gt 4) { 240 } else { 90 })
+        if (((TunDead) -or ($S.tunFail -ge 3 -and $age -gt 90)) -and $since -gt $wait) {
+          if (NetOk) { StartTunnel ($(if (TunDead) { 'tunnel expired on Cloudflare' } else { 'public link not answering' })); Heal 'tunnel replaced' }
+          else { $S.lastErr = 'no internet connection' }
+        }
+      }
+      if ($S.tunOk -and ((Get-Date) - $S.lastTunRestart).TotalMinutes -gt 30) { $S.tunRestarts = 0 }
+    }
+    # 3b) configuration integrity (at start and every hour)
+    if ($S.pgOk -and ((Get-Date) - $S.lastCfgChk).TotalMinutes -ge 60) { $S.lastCfgChk = Get-Date; try { FixConfig | Out-Null } catch { Log ('config check error: ' + $_) } }
+    # 4) heartbeat + remote commands (every minute)
+    if (((Get-Date) - $S.lastBeat).TotalSeconds -ge 55) { try { Beat } catch { $S.lastErr = ('heartbeat: ' + $_); Log ('error: heartbeat ' + $_) } }
+    # 5) daily backup + daily self-update check
+    $d = (Get-Date).ToString('yyyy-MM-dd')
+    if ($d -ne $S.lastBackup -and (Get-Date).Hour -ge 2) { if (-not (Get-ChildItem "$Root\backups\sho3eb-$d*.dump" -ErrorAction SilentlyContinue)) { Backup | Out-Null }; $S.lastBackup = $d }
+    if (((Get-Date) - $S.lastUpdChk).TotalHours -ge 24) { $S.lastUpdChk = Get-Date; try { $r = SelfUpdate $false; if (('' + $r) -like 'updated*') { exit 3 } } catch {} }
+  } catch { $S.lastErr = ('' + $_); Log ('error: ' + $_) }
+  Start-Sleep 30
+}
+) { throw 'bad company id' }; $spec = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($c.args.spec | ConvertTo-Json -Compress -Depth 6))); $res = Q ("set statement_timeout='600s'; select erp_purge_data('" + $cid + "'::uuid, convert_from(decode('" + $spec + "','base64'),'UTF8')::jsonb)::text"); Log ('purge ' + $cid + ' -> ' + $res) }
       'reboot' { $res = 'rebooting in 20 seconds' }
       default { $ok = $false; $res = 'unknown command' }
     }
