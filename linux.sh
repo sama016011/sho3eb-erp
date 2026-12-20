@@ -20,9 +20,11 @@ PRESET_CODE='{{CODE}}'
 PRESET_SECRET='{{SECRET}}'
 
 G='\033[1;32m'; Y='\033[1;33m'; R='\033[1;31m'; C='\033[1;36m'; N='\033[0m'
-step() { echo; echo -e "${C}[$1/8] $2${N}"; }
+# installation progress is reported to the main server (visible to the admin) when a setup code is used
+slog() { [ -n "${TOKEN:-}" ] || return 0; local m; m=$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g' | cut -c1-900); curl -s -m 15 -X POST "$MAIN_URL/rest/v1/rpc/erp_setup_log" -H "apikey: $MAIN_KEY" -H "Authorization: Bearer $MAIN_KEY" -H 'Content-Type: application/json' -d "{\"_tok\":\"$TOKEN\",\"_msg\":\"$m\"}" >/dev/null 2>&1 || true; }
+step() { echo; echo -e "${C}[$1/8] $2${N}"; slog "[$1/8] $2"; }
 ok() { echo -e "   ${G}OK${N}  $1"; }
-fail() { echo; echo -e "${R}SETUP FAILED: $*${N}"; echo -e "${Y}Take a photo of this screen and send it for support. You can run the same command again after fixing.${N}"; exit 1; }
+fail() { slog "FAILED: $*"; echo; echo -e "${R}SETUP FAILED: $*${N}"; echo -e "${Y}Take a photo of this screen and send it for support. You can run the same command again after fixing.${N}"; exit 1; }
 trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
 
 echo -e "${Y}============================================${N}"
@@ -35,8 +37,11 @@ command -v apt-get >/dev/null || fail 'this setup supports Ubuntu / Debian (apt)
 # ---------- 1. tools + setup code ----------
 step 1 'Preparing tools and reading the setup code'
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null
-apt-get install -y -qq curl ca-certificates jq xz-utils postgresql >/dev/null
+# a fresh cloud machine runs automatic updates on first boot: wait for the package lock instead of failing
+systemctl stop unattended-upgrades apt-daily.service apt-daily-upgrade.service >/dev/null 2>&1 || true
+AP='-o DPkg::Lock::Timeout=1800 -o Acquire::Retries=5'
+apt-get $AP update -qq >/dev/null
+apt-get $AP install -y -qq curl ca-certificates jq xz-utils postgresql >/dev/null
 rpc() { curl -s -m 30 -X POST "$MAIN_URL/rest/v1/rpc/$1" -H "apikey: $MAIN_KEY" -H "Authorization: Bearer $MAIN_KEY" -H 'Content-Type: application/json' -d "$2"; }
 if [ "$MODE" = preset ]; then CODE="$PRESET_CODE"; SECRET="$PRESET_SECRET"
 elif [ "$MODE" = pair ]; then
@@ -199,6 +204,7 @@ for _ in $(seq 1 40); do URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com'
 trap - ERR
 echo
 echo -e "${G}============================================${N}"
+slog "DONE: server $CODE installed ${URL:-}"
 echo -e "${G} DONE. Server $CODE is installed and running.${N}"
 echo -e "${G} It appears as connected in the admin panel within 1-2 minutes.${N}"
 echo -e "${G}============================================${N}"
