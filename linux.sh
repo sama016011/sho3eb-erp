@@ -87,7 +87,7 @@ systemctl enable --now postgresql >/dev/null 2>&1 || true
 PGVER=$(ls /etc/postgresql 2>/dev/null | sort -V | tail -n 1 || true); [ -n "$PGVER" ] || PGVER=$(ls /usr/lib/postgresql 2>/dev/null | sort -V | tail -n 1 || true)
 [ -n "$PGVER" ] || fail "PostgreSQL is not installed (apt-get install postgresql failed)"
 [ -d "/etc/postgresql/$PGVER/main" ] || pg_createcluster "$PGVER" main --start >/dev/null 2>&1 || true
-PGPORT=$(awk -F'[= ]+' '/^port/{print $2;exit}' "/etc/postgresql/$PGVER/main/postgresql.conf" 2>/dev/null || echo 5432); PGPORT=${PGPORT:-5432}
+PGPORT=$(sed -nE 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "/etc/postgresql/$PGVER/main/postgresql.conf" 2>/dev/null | tail -n 1 || true); [[ "$PGPORT" =~ ^[0-9]+$ ]] || PGPORT=5432
 pgup() { runuser -u postgres -- pg_isready -p "$PGPORT" -q >/dev/null 2>&1; }
 for t in $(seq 1 150); do
   pgup && break
