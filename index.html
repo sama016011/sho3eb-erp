@@ -187,7 +187,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.20-DM';
+const BUILD='2026.12.20-DN';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -14004,6 +14004,65 @@ function aoChooser(apps){const root=$('#root');if(!root)return;root.innerHTML=`<
 function aoEnforce(){try{if(ST.isSuper||ST.role=='owner'||!ST.user)return false;const apps=aoOf(ST.staff);if(!apps.length)return false;if(ST.appMode&&apps.includes(ST.appMode))return false;if(apps.length==1){location.replace(miniUrl(apps[0]));return true;}aoChooser(apps);return true;}catch(e){return false;}}
 const _screenAppAO=screenApp;screenApp=function(){const r=_screenAppAO.apply(this,arguments);aoEnforce();return r;};
 const _canSeeAO=canSee;canSee=function(k){const apps=ST.staff&&!ST.isSuper&&ST.role!='owner'?aoOf(ST.staff):[];if(apps.length){if(!ST.appMode||!apps.includes(ST.appMode))return false;const A=MINI_APPS[ST.appMode];if(A&&!A.free&&!A.pages.includes(k))return false;}return _canSeeAO.apply(this,arguments);};
+
+
+// ============================ DN: متابعة تجهيز سيرفرات Linux لحظيًا + سكربت تجهيز تلقائي للسيرفرات السحابية (Oracle / AWS / Azure / Google) ============================
+function svCloudScript(token){
+ const L=['#!/bin/bash','# Sho3eb ERP - automatic server setup (cloud-init). Paste as the instance "startup / initialization / user data" script.',
+  'exec >>/var/log/sho3eb-setup.log 2>&1','T='+token,
+  "U='"+DEFAULT_URL+"/rest/v1/rpc/erp_setup_log'","K='"+DEFAULT_KEY+"'",
+  'L(){ curl -s -m 15 -X POST "$U" -H "apikey: $K" -H "Authorization: Bearer $K" -H \'Content-Type: application/json\' -d "{\\"_tok\\":\\"$T\\",\\"_msg\\":\\"$1\\"}" >/dev/null 2>&1 || true; }',
+  'L "cloud-init: VM booted"',
+  "if [ ! -f /swapfile ]; then fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab; fi",
+  'systemctl stop unattended-upgrades apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service 2>/dev/null',
+  'for i in $(seq 1 8); do',
+  '  curl -fsSL -m 60 "'+svSiteBase()+'linux.sh?v=$i$RANDOM" -o /root/sho3eb-setup.sh || curl -fsSL -m 60 "https://raw.githubusercontent.com/sama016011/sho3eb-erp/main/linux.sh" -o /root/sho3eb-setup.sh',
+  '  if grep -q erp_setup_log /root/sho3eb-setup.sh 2>/dev/null; then',
+  '    L "cloud-init: running installer (try $i)"',
+  '    bash /root/sho3eb-setup.sh $T && { L "cloud-init: SHO3EB_SETUP_DONE"; exit 0; }',
+  '  else L "cloud-init: download failed (try $i)"; fi',
+  '  sleep 300','done','L "cloud-init: gave up"'];
+ return L.join('\n')+'\n';}
+const SV_STEPS={1:'تجهيز الأدوات وقراءة كود التجهيز',2:'قاعدة البيانات PostgreSQL',3:'إنشاء قاعدة البيانات والجداول',4:'خدمة الربط (API)',5:'رابط الإنترنت الآمن',6:'التشغيل التلقائي والإصلاح الذاتي والنسخ الاحتياطي',7:'منع السكون',8:'الفحص النهائي'};
+function svSetupView(st,online){
+ if(online)return `<b class="ok">✅ السيرفر متصل ويعمل</b>`;
+ const log=((st&&st.log)||'').trim();if(!log)return `<span class="muted">⏳ بانتظار بدء التجهيز على الجهاز… (يظهر التقدّم هنا تلقائيًا خلال ثوانٍ من تشغيل الأمر أو إقلاع السيرفر السحابي)</span>`;
+ const lines=log.split('\n');let step=0,failed='',done=false,booted=false,lastAt='';
+ lines.forEach(l=>{const m=l.match(/\[(\d)\/8\]/);if(m){step=+m[1];failed='';}if(/FAILED:/.test(l))failed=l.replace(/^\S+\s+FAILED:\s*/,'');if(/DONE:|SETUP_DONE/.test(l)){done=true;failed='';}if(/cloud-init/.test(l))booted=true;lastAt=l.slice(0,8);});
+ const pct=done?100:Math.round(Math.max(0,step-(failed?1:0.5))/8*100);
+ const head=done?`<b class="ok">✅ اكتمل التجهيز — بانتظار أول نبضة من السيرفر</b>`:failed?`<b class="low">⚠️ تعثّرت خطوة ${step}/8 (${esc(SV_STEPS[step]||'')})</b><div class="muted" style="font-size:11px">${booted?'يعيد السيرفر المحاولة تلقائيًا كل 5 دقائق':'يمكن تشغيل نفس الأمر مرة أخرى'}</div>`:step?`<b>⏳ خطوة ${step}/8 — ${esc(SV_STEPS[step]||'')}</b>`:`<b>⏳ أقلع السيرفر — جاري بدء التجهيز</b>`;
+ return `${head}<div style="background:var(--line);border-radius:6px;height:8px;margin:6px 0;overflow:hidden"><div style="height:100%;width:${pct}%;background:${failed?'#f59e0b':'#16a34a'};transition:width .4s"></div></div>
+  <details${failed?' open':''}><summary class="muted" style="font-size:11px;cursor:pointer">سجل التجهيز (آخر تحديث ${esc(lastAt)})</summary><pre style="direction:ltr;text-align:left;font-size:11px;white-space:pre-wrap;max-height:180px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;margin:4px 0">${esc(lines.slice(-14).join('\n'))}</pre></details>`;}
+async function svSetupWatch(code,boxId){clearInterval(window._svSW);const tick=async()=>{const b=$('#'+boxId);if(!b){clearInterval(window._svSW);return;}
+  let st=null;try{st=await rpc('erp_setup_status',{_token:ST.token,_code:code});}catch(e){}
+  try{await scLoadServers(true);}catch(e){}const y=svByCode(code);const on=!!(y&&y.online);
+  if(!$('#'+boxId))return;$('#'+boxId).innerHTML=svSetupView(st,on);if(on){clearInterval(window._svSW);const w=$('#svw_st');if(w)w.innerHTML=`<b class="ok">✅ السيرفر متصل الآن</b><div class="muted" style="margin-top:4px">${esc((y.specs&&y.specs.host)||'')} — ${esc((y.specs&&y.specs.os)||'')} — متاح ${esc((y.specs&&y.specs.disk_free_gb)||'')} GB</div>`;}};
+ await tick();window._svSW=setInterval(tick,6000);}
+const _svLinuxDlgDN=svLinuxDlg;svLinuxDlg=async function(code){await _svLinuxDlgDN(code);const m=$('#mbox'),w=$('#svw_st');if(!m||!w)return;
+ const tok=((m.textContent||'').match(/sudo bash -s ([A-Z2-9]{6})/)||[])[1];
+ w.insertAdjacentHTML('afterend','<div id="svw_log" class="card" style="margin:8px 0"></div>');
+ const bar=w.parentNode.querySelector('.bar');if(bar&&tok)bar.insertAdjacentHTML('afterbegin',`<button class="btn g" onclick="svCloudDlg('${esc(code)}','${tok}')">☁️ سيرفر سحابي (Oracle / AWS / Azure)</button>`);
+ svSetupWatch(code,'svw_log');};
+function svCloudDlg(code,tok){const x=svByCode(code)||{code};const s=svCloudScript(tok);window._svCloudTxt=s;
+ openM(`<h3>☁️ تجهيز ${esc(x.name||code)} (${esc(code)}) على سيرفر سحابي</h3>
+  <p class="muted">بدون أي أوامر: يُلصق السكربت عند إنشاء السيرفر السحابي فيتجهّز وحده بالكامل ويظهر هنا «متصل».</p>
+  <ol style="line-height:2;padding-right:18px;margin:6px 0">
+   <li><b>Oracle Cloud:</b> Compute ← Instances ← <b>Create instance</b> ← Image: <b>Canonical Ubuntu 22.04</b> ← Shape: <b>VM.Standard.E2.1.Micro</b> أو <b>A1.Flex</b> (مجاني دائمًا).</li>
+   <li>افتح <b>Advanced options</b> ← <b>Initialization script</b> ← <b>Paste cloud-init script</b> والصق السكربت أدناه.</li>
+   <li>الشبكة: الشبكة الافتراضية مع <b>Public IPv4</b> — مفاتيح SSH غير مطلوبة (الإدارة من لوحة المشرف) ← <b>Create</b>.</li>
+   <li><span class="muted">AWS: User data — Azure: Custom data — Google Cloud: Startup script. نفس السكربت.</span></li></ol>
+  <textarea readonly style="width:100%;height:150px;direction:ltr;text-align:left;font-family:monospace;font-size:11px" onclick="this.select()">${esc(s)}</textarea>
+  <p class="muted" style="font-size:12px">• كود التجهيز <b style="font-family:monospace">${esc(tok)}</b> صالح 3 ساعات ولا يحتوي سرّ السيرفر.<br>• يعيد السيرفر المحاولة وحده كل 5 دقائق عند أي تعثّر، ويظهر كل خطوة في المتابعة أدناه.<br>• لا تستخدم نفس السكربت لسيرفرين — لكل سيرفر كود خاص.</p>
+  <div id="svw_st" class="card" style="text-align:center;margin:8px 0">⏳ بانتظار اتصال السيرفر…</div><div id="svw_log" class="card" style="margin:8px 0"></div>
+  <div class="bar"><button class="btn g" onclick="navigator.clipboard&&navigator.clipboard.writeText(window._svCloudTxt).then(()=>toast('📋 نُسخ السكربت'))">📋 نسخ السكربت</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
+ svSetupWatch(code,'svw_log');}
+// متابعة سجل التجهيز لاحقًا من نافذة تفاصيل السيرفر (بدون إنشاء كود جديد يقطع التجهيز الجاري)
+async function svSetupLogDlg(code){const x=svByCode(code)||{code};
+ openM(`<h3>📜 سجل تجهيز ${esc(x.name||code)} (${esc(code)})</h3><div id="svw_st" class="card" style="text-align:center;margin:8px 0">${x.online?'<b class="ok">✅ متصل</b>':'⏳ غير متصل حاليًا'}</div><div id="svw_log" class="card" style="margin:8px 0"></div><div class="bar"><button class="btn o" onclick="closeM()">إغلاق</button></div>`);
+ svSetupWatch(code,'svw_log');}
+const _svDetailsDN=svDetails;svDetails=async function(code){const r=await _svDetailsDN(code);const x=svByCode(code);const m=$('#mbox');
+ if(m&&x&&x.kind=='local'&&svIsLinux(x)&&!m.querySelector('[data-svlog]')){const b=m.querySelector('.bar:last-of-type')||m;b.insertAdjacentHTML('beforeend',` <button class="btn o" data-svlog="1" onclick="svSetupLogDlg('${esc(code)}')">📜 سجل التجهيز</button>`);}return r;};
+const _svIsLinuxDN=svIsLinux;svIsLinux=function(x){return _svIsLinuxDN(x)||/ubuntu|debian|oracle cloud|aws|azure/i.test((x&&x.note)||'');};
 
 </script>
 </body>
