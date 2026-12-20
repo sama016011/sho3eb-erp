@@ -2292,3 +2292,67 @@ do $$ declare src text; begin
 end $$;
 
 
+
+-- ===== DU: product page, reviews, branches =====
+-- ===== DU: website product page (details + gallery + reviews), site rating, branches. Safe to re-run =====
+create or replace function erp_site_rev_list(_company uuid,_pid text,_lim int default 50) returns json language sql security definer stable as $$
+  select json_build_object(
+    'rev',coalesce((select json_agg(json_build_object('id',id,'n',data->>'name','s',(data->>'stars')::int,'t',data->>'text','at',data->'at','r',data->>'reply','ra',data->'replyAt','v',coalesce(data->>'buyer','')='true') order by (data->>'at')::numeric desc)
+      from (select id,data from erp_docs where company_id=_company and collection='webrev' and data->>'pid'=_pid and data->>'status'='ok' order by (data->>'at')::numeric desc limit greatest(1,least(coalesce(_lim,50),200))) x),'[]'::json),
+    'avg',(select round(avg((data->>'stars')::numeric),2) from erp_docs where company_id=_company and collection='webrev' and data->>'pid'=_pid and data->>'status'='ok'),
+    'cnt',(select count(*) from erp_docs where company_id=_company and collection='webrev' and data->>'pid'=_pid and data->>'status'='ok'),
+    'dist',(select coalesce(json_object_agg(s,c),'{}'::json) from (select data->>'stars' s,count(*) c from erp_docs where company_id=_company and collection='webrev' and data->>'pid'=_pid and data->>'status'='ok' group by 1) d)) $$;
+revoke all on function erp_site_rev_list(uuid,text,int) from public, anon, authenticated;
+
+create or replace function erp_site_pdetail(_company uuid,_id text,_token text default null) returns json language plpgsql security definer stable as $$
+declare p jsonb; g jsonb; w jsonb;
+begin
+  w := erp_site_ok(_company,_token); if w is null then return null; end if;
+  select data into p from erp_docs where company_id=_company and collection='product' and id=_id and coalesce(data->>'web','')<>'hide' and coalesce(data->>'active','true')<>'false';
+  if p is null then return null; end if;
+  select data into g from erp_docs where company_id=_company and collection='pgal' and id=_id;
+  return json_build_object('id',_id,'desc',coalesce(nullif(p->>'webDesc',''),p->>'desc',''),'usage',coalesce(p->>'webUsage',''),'specs',coalesce(p->'webSpecs','[]'::jsonb),
+    'imgs',coalesce(g->'imgs','[]'::jsonb),'reviews',case when coalesce(w->'rev'->>'on','true')<>'false' then erp_site_rev_list(_company,_id,30) else null end);
+end $$;
+grant execute on function erp_site_pdetail(uuid,text,text) to anon, authenticated;
+
+create or replace function erp_site_reviews(_company uuid,_pid text,_lim int default 50) returns json language plpgsql security definer stable as $$
+begin
+  if erp_site_ok(_company,null) is null then return null; end if;
+  return erp_site_rev_list(_company,coalesce(_pid,'__site'),_lim);
+end $$;
+grant execute on function erp_site_reviews(uuid,text,int) to anon, authenticated;
+
+create or replace function erp_site_review(_company uuid,_sid text,_p jsonb) returns json language plpgsql security definer as $$
+declare w jsonb; pid text := left(coalesce(_p->>'pid',''),80); st int; nm text; tx text; m text := null; cu jsonb; buyer boolean := false; rid text; status text; now_ms numeric := floor(extract(epoch from now())*1000);
+begin
+  w := erp_site_ok(_company,null); if w is null then raise exception 'SITE_CLOSED'; end if;
+  if coalesce(_sid,'') !~ '^[A-Za-z0-9_-]{12,64}$' then raise exception 'BAD_SID'; end if;
+  if pid='' then raise exception 'BAD_PID'; end if;
+  if pid='__site' then if coalesce(w->'rev'->>'site','true')='false' then raise exception 'REV_OFF'; end if;
+  else
+    if coalesce(w->'rev'->>'on','true')='false' then raise exception 'REV_OFF'; end if;
+    if not exists(select 1 from erp_docs where company_id=_company and collection='product' and id=pid) then raise exception 'BAD_PID'; end if;
+  end if;
+  st := least(5,greatest(1,coalesce((_p->>'stars')::int,0))); if coalesce((_p->>'stars')::int,0) not between 1 and 5 then raise exception 'BAD_STARS'; end if;
+  nm := left(btrim(coalesce(_p->>'name','')),60); tx := left(btrim(coalesce(_p->>'text','')),1000);
+  if coalesce(_p->>'tok','')<>'' then begin m := erp_site_auth(_company,_p->>'tok'); exception when others then m := null; end; end if;
+  if m is not null then cu := erp_site_doc(_company,'webcust',m); if nm='' then nm := left(coalesce(cu->>'name',''),60); end if;
+    buyer := exists(select 1 from erp_docs where company_id=_company and collection='weborder' and data->>'cust'=m and (pid='__site' or data->'items' @> jsonb_build_array(jsonb_build_object('productId',pid)))); end if;
+  if nm='' then nm := 'زائر'; end if;
+  if (select count(*) from erp_docs where company_id=_company and collection='webrev' and data->>'sid'=_sid and (data->>'at')::numeric > now_ms-3600000) >= 5 then raise exception 'REV_LIMIT'; end if;
+  if exists(select 1 from erp_docs where company_id=_company and collection='webrev' and data->>'sid'=_sid and data->>'pid'=pid and (data->>'at')::numeric > now_ms-86400000) then raise exception 'REV_DUP'; end if;
+  status := case when coalesce(w->'rev'->>'auto','false')='true' and (tx='' or length(tx)<400) then 'ok' else 'pending' end;
+  rid := 'r'||to_char(clock_timestamp(),'YYMMDDHH24MISS')||substr(md5(random()::text),1,6);
+  insert into erp_docs(company_id,collection,id,data,updated_at) values(_company,'webrev',rid,jsonb_build_object('pid',pid,'stars',st,'name',nm,'text',tx,'sid',_sid,'cust',m,'buyer',buyer,'status',status,'at',now_ms),now());
+  return json_build_object('ok',true,'status',status);
+end $$;
+grant execute on function erp_site_review(uuid,text,jsonb) to anon, authenticated;
+
+create or replace function erp_site_branches(_company uuid) returns json language plpgsql security definer stable as $$
+begin
+  if erp_site_ok(_company,null) is null then return '[]'::json; end if;
+  return coalesce((select json_agg(json_build_object('id',id,'name',data->>'name','address',data->>'address','phone',data->>'phone','city',data->>'city','btype',coalesce(data->>'btype',''),'web',data->'web','map',coalesce(data->>'webMap',''),'hours',coalesce(data->>'webHours','')) order by coalesce(data->>'code',''))
+    from erp_docs where company_id=_company and collection='branch' and coalesce(data->>'active','true')<>'false'),'[]'::json);
+end $$;
+grant execute on function erp_site_branches(uuid) to anon, authenticated;
