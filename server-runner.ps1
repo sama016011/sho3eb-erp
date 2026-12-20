@@ -1,14 +1,15 @@
-# RUNNER_VERSION: 10
+# RUNNER_VERSION: 11
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
 # - The public link is tested from outside; a dead tunnel ("Tunnel not found") is replaced automatically
 # - Heartbeat every minute with health + specs; remote maintenance commands from the admin panel
 # - Daily backup (14 days kept), log rotation, self-update
+# - Survives sleep / closing the laptop lid: detects the wake-up and rebuilds the database link, API and public link at once
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 10
+$RunnerVer = 11
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -16,7 +17,7 @@ $env:PGOPTIONS = '-c client_min_messages=warning'
 $tlog = "$Root\logs\tunnel.log"
 $api = 'http://127.0.0.1:' + $cfg.apiPort
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date) }
+$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date); lastLoop = (Get-Date); wakes = 0; lastWake = '' }
 
 $script:Recent = New-Object System.Collections.Generic.List[string]
 function Log($t) {
@@ -229,6 +230,7 @@ function RunCmd($c) {
       'update_runner' { $res = SelfUpdate $true }
       'fix_config' { $res = FixConfig }
       'install_guard' { $res = EnsureGuard $true }
+      'power' { $res = EnsurePower }
       'compact' { $b = Q "select pg_database_size('sho3eb')"; Q 'VACUUM (FULL, ANALYZE) erp_docs' | Out-Null; Q 'VACUUM ANALYZE' | Out-Null; $a = Q "select pg_database_size('sho3eb')"; $res = ('database compacted: ' + [math]::Round([double]$b / 1MB, 1) + ' MB -> ' + [math]::Round([double]$a / 1MB, 1) + ' MB'); Log $res; $S.lastBeat = [DateTime]::MinValue }
       'logs' { $res = @{ run = ($script:Recent -join "`n"); state = ('url=' + $S.url + ' | api=' + $S.apiOk + ' ' + $S['apiErr'] + ' | tunnel=' + $S.tunOk + ' ' + $S['tunErr']); tunnel = (Tail $tlog 25); tunnel_old = (Tail "$tlog.old" 10); api = (Tail "$Root\logs\api.err.log" 15); backups = ((Get-ChildItem "$Root\backups\*.dump" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 7 | ForEach-Object { $_.Name + '  ' + [math]::Round($_.Length / 1MB, 2) + ' MB' }) -join "`n") } }
       'diag' { $res = Diag $c.args }
@@ -256,7 +258,7 @@ function Beat {
     disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
     db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = $S.apiOk; api_port = $cfg.apiPort
     pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; guard = $(if (Test-Path "$Root\guard.ps1") { $gh = Get-Content "$Root\guard.ps1" -TotalCount 1; if ($gh -match 'GUARD_VERSION:\s*(\d+)') { [int]$Matches[1] } else { 0 } } else { 0 }); heals = $S.heals; last_heal = $S.lastHeal; last_err = $(if ($S.lastErr) { $S.lastErr } elseif (-not $S.apiOk) { 'api: ' + $S['apiErr'] } elseif (-not $S.tunOk) { 'link: ' + $S['tunErr'] } else { '' })
-    tunnel_restarts = $S.tunRestarts; dns_note = $S.dnsNote; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
+    tunnel_restarts = $S.tunRestarts; wakes = $S.wakes; last_wake = $S.lastWake; dns_note = $S.dnsNote; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
   }
   $u = $(if ($S.tunOk) { $S.url } else { '' })
   Set-Content -Path "$Root\current-url.txt" -Value $u
@@ -265,13 +267,45 @@ function Beat {
   try { $cmds = MainRpc 'erp_server_cmd_take' @{ _code = $cfg.code; _secret = $cfg.secret }; foreach ($c in @($cmds)) { if ($c -and $c.cmd) { RunCmd $c } } } catch { if (('' + $_) -notmatch 'erp_server_cmd_take|PGRST202|404') { Log ('cmd poll error: ' + $_) } }
 }
 
+# keep a laptop server awake on mains power: never sleep/hibernate on AC and do nothing when the lid is closed on AC
+function EnsurePower {
+  $pc = Join-Path $env:SystemRoot 'System32\powercfg.exe'; if (-not (Test-Path $pc)) { return 'powercfg not found' }
+  try {
+    & $pc /change standby-timeout-ac 0 2>&1 | Out-Null
+    & $pc /change hibernate-timeout-ac 0 2>&1 | Out-Null
+    & $pc /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 2>&1 | Out-Null
+    & $pc /setacvalueindex SCHEME_CURRENT SUB_SLEEP HYBRIDSLEEP 0 2>&1 | Out-Null
+    & $pc /setactive SCHEME_CURRENT 2>&1 | Out-Null
+    # network adapters must not be switched off to save power
+    Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object { try { Disable-NetAdapterPowerManagement -Name $_.Name -NoRestart -ErrorAction SilentlyContinue | Out-Null } catch {} }
+    return 'power: no sleep on mains power, lid close = do nothing (on mains power)'
+  } catch { return ('power settings error: ' + $_) }
+}
+# called when the computer wakes up (sleep, hibernate or lid opened): network sockets, the API pool and the quick tunnel are all stale
+function OnWake($gap) {
+  $S.wakes++; $S.lastWake = (Get-Date).ToString('s'); Log ('wake: computer resumed after ' + [int]$gap + ' s - rebuilding services')
+  for ($i = 0; $i -lt 20; $i++) { if (NetOk) { break }; Start-Sleep 3 }
+  try { Clear-DnsClientCache } catch {}
+  $S.pgOk = PgOk; if (-not $S.pgOk) { Start-Service -Name 'sho3eb-pg' -ErrorAction SilentlyContinue; Start-Sleep 4; $S.pgOk = PgOk; if (-not $S.pgOk) { StartDb; $S.pgOk = PgOk } }
+  StartApi; $S.apiOk = ApiOk $api 'api'
+  $u = TunUrl; $ok = $false
+  if ($u -and (Get-Process cloudflared -ErrorAction SilentlyContinue)) { Start-Sleep 5; $ok = TunCheck $u }
+  if (-not $ok) { StartTunnel 'computer woke up from sleep' } else { $S.tunOk = $true; $S.url = $u }
+  $S.tunFail = 0; $S.tunRestarts = 0; Heal 'services rebuilt after wake-up'
+  $S.lastBeat = [DateTime]::MinValue
+}
+
 # only one runner at a time (named lock; a second copy simply exits)
 $script:Lock = New-Object System.Threading.Mutex($false, 'Global\Sho3ebServerRunner')
 $got = $false; try { $got = $script:Lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
 if (-not $got) { exit 0 }
 Log ('runner v' + $RunnerVer + ' started')
+try { Log (EnsurePower) } catch {}
 while ($true) {
   try { [IO.File]::WriteAllText("$Root\runner.alive", (Get-Date).ToString('s')) } catch {}
+  # the loop sleeps 30 s: a much longer gap means the computer was asleep (lid closed / sleep / hibernate)
+  $gap = ((Get-Date) - $S.lastLoop).TotalSeconds; $S.lastLoop = Get-Date
+  if ($gap -gt 120) { try { OnWake $gap } catch { Log ('wake handling error: ' + $_) } }
   if (((Get-Date) - $S.lastGuardChk).TotalHours -ge 6) { $S.lastGuardChk = Get-Date; try { EnsureGuard $false | Out-Null } catch { Log ('guard check error: ' + $_) } }
   try {
     # 1) database
@@ -308,6 +342,7 @@ while ($true) {
     if ($d -ne $S.lastBackup -and (Get-Date).Hour -ge 2) { if (-not (Get-ChildItem "$Root\backups\sho3eb-$d*.dump" -ErrorAction SilentlyContinue)) { Backup | Out-Null }; $S.lastBackup = $d }
     if (((Get-Date) - $S.lastUpdChk).TotalHours -ge 24) { $S.lastUpdChk = Get-Date; try { $r = SelfUpdate $false; if (('' + $r) -like 'updated*') { exit 3 } } catch {} }
   } catch { $S.lastErr = ('' + $_); Log ('error: ' + $_) }
-  Start-Sleep 30
+  $S.lastLoop = Get-Date
+  for ($k = 0; $k -lt 6; $k++) { Start-Sleep 5; if (((Get-Date) - $S.lastLoop).TotalSeconds -gt 90) { break } }
 }
 # RUNNER_END
