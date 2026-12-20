@@ -2252,3 +2252,43 @@ end $$;
 drop trigger if exists erp_bio_guard on erp_docs;
 create trigger erp_bio_guard before insert or update or delete on erp_docs for each row execute function erp_bio_guard();
 
+
+-- ===== DK: web orders safe under heavy load (no duplicate numbers, no overselling, no lost counters), rate limit, company modules, e-commerce platform connector =====
+-- 1) stock check that counts quantities already reserved by open web orders that are not invoiced yet
+create or replace function erp_site_reserved(_company uuid,_pid text) returns numeric language sql stable security definer as $$
+  select coalesce(sum((x->>'qty')::numeric),0) from erp_docs o, jsonb_array_elements(coalesce(o.data->'items','[]'::jsonb)) x
+  where o.company_id=_company and o.collection='weborder' and coalesce(o.data->>'status','') not in ('cancelled','delivered','returned','rejected')
+    and coalesce(o.data->>'invId','')='' and x->>'productId'=_pid $$;
+create or replace function erp_site_guard(_company uuid,_tok text,_o jsonb) returns void language plpgsql security definer as $$
+declare w jsonb; it jsonb; r record; q numeric; res numeric; m text; n int;
+begin
+  -- one order at a time per company: unique numbers, exact stock, exact statistics
+  perform pg_advisory_xact_lock(hashtext(_company::text||':weborder'));
+  begin m := erp_site_auth(_company,_tok); exception when others then m := null; end;
+  if m is not null then
+    select count(*) into n from erp_docs where company_id=_company and collection='weborder' and data->>'cust'=m and updated_at > now()-interval '1 minute';
+    if n >= 5 then raise exception 'TOO_MANY: طلبات كثيرة خلال دقيقة — حاول بعد قليل'; end if;
+  end if;
+  w := erp_site_ok(_company,null);
+  if w is null or coalesce(w->>'backorder','')='true' then return; end if;
+  for it in select * from jsonb_array_elements(coalesce(_o->'items','[]'::jsonb)) loop
+    q := coalesce((it->>'q')::numeric,0); if q<=0 then continue; end if;
+    select * into r from erp_site_items(_company,w) i where i.id=it->>'id';
+    if r.id is null then continue; end if;
+    if r.qty >= 999999 then continue; end if;
+    res := erp_site_reserved(_company,r.id);
+    if r.qty - res < q then raise exception 'NO_STOCK:%', (r.d->>'name') || case when r.qty-res>0 then ' (المتاح '||trim(to_char(r.qty-res,'FM999999990.##'))||')' else '' end; end if;
+  end loop;
+end $$;
+revoke all on function erp_site_guard(uuid,text,jsonb) from public, anon, authenticated;
+create index if not exists erp_docs_weborder_open on erp_docs(company_id) where collection='weborder';
+-- inject the guard at the start of the live erp_site_order, whatever version is deployed
+do $$ declare src text; begin
+  select pg_get_functiondef('erp_site_order(uuid,text,jsonb)'::regprocedure) into src;
+  if src is not null and position('erp_site_guard' in src)=0 then
+    src := regexp_replace(src, E'\nbegin\n', E'\nbegin\n  perform erp_site_guard(_company,_tok,_o); -- DK\n');
+    execute src;
+  end if;
+end $$;
+
+
