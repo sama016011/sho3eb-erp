@@ -78,7 +78,7 @@ fi
 mkdir -p "$ROOT/bin" "$ROOT/logs" "$ROOT/backups"
 OLD="$ROOT/config.json"; AUTHPASS=''
 [ -f "$OLD" ] && AUTHPASS=$(jq -r '.authPass // empty' "$OLD" 2>/dev/null || true)
-[ -n "$AUTHPASS" ] || AUTHPASS=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 28)
+[ -n "$AUTHPASS" ] || AUTHPASS=$(od -An -N64 -tx1 /dev/urandom | tr -dc 'a-f0-9' | cut -c1-32)
 ok "server $CODE"
 
 # ---------- 2. PostgreSQL ----------
@@ -138,7 +138,7 @@ jq -n --arg code "$CODE" --arg secret "$SECRET" --arg main "$MAIN_URL" --arg key
   '{code:$code,secret:$secret,main:$main,mainKey:$key,pgPort:$pg,apiPort:$api,sqlUrl:$sql,runnerUrl:$run,authPass:$ap,platform:"linux"}' > "$ROOT/config.json"
 chmod 600 "$ROOT/config.json"
 curl -fsSL -m 60 "${SITE}server-runner.sh?v=$(date +%s)" -o "$ROOT/runner.new.sh"
-head -n 3 "$ROOT/runner.new.sh" | grep -q 'RUNNER_VERSION' && bash -n "$ROOT/runner.new.sh" || fail 'could not download the server runner (server-runner.sh)'
+grep -m1 -c 'RUNNER_VERSION' "$ROOT/runner.new.sh" >/dev/null && bash -n "$ROOT/runner.new.sh" || fail 'could not download the server runner (server-runner.sh)'
 mv -f "$ROOT/runner.new.sh" "$ROOT/runner.sh"; chmod 755 "$ROOT/runner.sh"
 cat > /etc/systemd/system/sho3eb-api.service <<EOF
 [Unit]
