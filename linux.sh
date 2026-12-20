@@ -84,10 +84,22 @@ ok "server $CODE"
 # ---------- 2. PostgreSQL ----------
 step 2 'PostgreSQL database'
 systemctl enable --now postgresql >/dev/null 2>&1 || true
-PGVER=$(ls /etc/postgresql | sort -V | tail -n 1)
+PGVER=$(ls /etc/postgresql 2>/dev/null | sort -V | tail -n 1 || true); [ -n "$PGVER" ] || PGVER=$(ls /usr/lib/postgresql 2>/dev/null | sort -V | tail -n 1 || true)
+[ -n "$PGVER" ] || fail "PostgreSQL is not installed (apt-get install postgresql failed)"
+[ -d "/etc/postgresql/$PGVER/main" ] || pg_createcluster "$PGVER" main --start >/dev/null 2>&1 || true
 PGPORT=$(awk -F'[= ]+' '/^port/{print $2;exit}' "/etc/postgresql/$PGVER/main/postgresql.conf" 2>/dev/null || echo 5432); PGPORT=${PGPORT:-5432}
-for _ in $(seq 1 20); do runuser -u postgres -- pg_isready -p "$PGPORT" -q && break; sleep 1; done
-runuser -u postgres -- pg_isready -p "$PGPORT" -q || fail 'PostgreSQL did not start'
+pgup() { runuser -u postgres -- pg_isready -p "$PGPORT" -q >/dev/null 2>&1; }
+for t in $(seq 1 150); do
+  pgup && break
+  # small cloud machines are slow on first boot: make sure the cluster exists and is started
+  if [ "$t" = 10 ] || [ "$t" = 60 ] || [ "$t" = 110 ]; then
+    [ -d "/etc/postgresql/$PGVER/main" ] || pg_createcluster "$PGVER" main >/dev/null 2>&1 || true
+    pg_ctlcluster "$PGVER" main start >/dev/null 2>&1 || systemctl restart "postgresql@$PGVER-main" >/dev/null 2>&1 || true
+    slog "waiting for PostgreSQL ($t s)"
+  fi
+  sleep 1
+done
+pgup || fail "PostgreSQL did not start: $(pg_lsclusters 2>&1 | tail -n 2 | tr '\n' ' ') $(tail -n 4 /var/log/postgresql/postgresql-$PGVER-main.log 2>/dev/null | tr '\n' ' ')"
 ok "PostgreSQL $PGVER running on port $PGPORT"
 
 # ---------- 3. database + tables ----------
