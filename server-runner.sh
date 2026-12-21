@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 6
+# RUNNER_VERSION: 7
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
 # - A dead public link ("Tunnel not found") is replaced automatically
 # - Heartbeat every minute with health + specs; remote maintenance commands from the admin panel
 # - Hourly config check (server code/secret), daily backup (14 days), daily self-update
+# - Cloud VMs (Oracle Always Free): useful periodic work keeps the VM above the idle-reclaim threshold
+#   (database maintenance, backup compression + restore verification, and a low-priority CPU burst)
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=6
+RUNNER_VER=7
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -25,6 +27,9 @@ PG_OK=false; API_OK=false; TUN_OK=false; URL=''
 PG_FAIL=0; API_FAIL=0; TUN_FAIL=0; TUN_RESTARTS=0
 TUN_START=0; LAST_TUN_RESTART=0; LAST_BEAT=0; LAST_CFG=0; LAST_UPD=$(date +%s); LAST_BACKUP_DAY=''; MY_CODE=''
 STARTED=$(date -Iseconds)
+LAST_KA=0; KA_RUNS=0; LAST_VERIFY=''; LAST_VERIFY_DAY=''; KA_ON=false
+is_oracle() { grep -qi 'oraclecloud' /sys/class/dmi/id/chassis_asset_tag 2>/dev/null || [ "$(c keepAlive)" = true ]; }
+is_oracle && [ "$(c keepAlive)" != false ] && KA_ON=true
 declare -a RECENT=()
 
 now() { date +%s; }
@@ -98,6 +103,28 @@ self_update() { # $1=force
   chmod 755 "$tmp"; mv -f "$tmp" "$ROOT/runner.sh"
   log "runner: updated to v$v, systemd restarts it"; echo "updated to v$v"
 }
+# ---- Oracle idle-reclaim protection: Always Free VMs are reclaimed when, over 7 days, the CPU 95th percentile
+# ---- (and network, and memory on A1) stay below 20%. Every 10 minutes we run ~80s of real maintenance work,
+# ---- then top it up with a nice-19 burst so the 95th percentile stays above 20% without slowing the ERP.
+keepalive() {
+  local t0 t; t0=$(now); KA_RUNS=$((KA_RUNS+1))
+  q 'VACUUM (ANALYZE) erp_docs' >/dev/null
+  local f; f=$(ls -1t "$ROOT"/backups/*.dump 2>/dev/null | sed -n '2p')  # keep the newest dump uncompressed, compress one older dump per run
+  [ -n "$f" ] && nice -n 19 xz -T1 -6 "$f" 2>/dev/null
+  find "$ROOT/backups" -name '*.dump.xz' -mtime +30 -delete 2>/dev/null
+  t=$(( 80 - ($(now) - t0) )); [ $t -gt 5 ] && timeout "$t" nice -n 19 sha256sum /dev/zero >/dev/null 2>&1
+  LAST_KA=$(now)
+}
+verify_backup() { # restore the newest backup into a scratch database and count records (proves backups are usable)
+  local f n db=sho3eb_verify
+  f=$(ls -1t "$ROOT"/backups/*.dump 2>/dev/null | head -n 1); [ -z "$f" ] && { LAST_VERIFY="$(date -Iseconds) no backup"; return; }
+  runuser -u postgres -- dropdb -p "$PGPORT" --if-exists $db 2>/dev/null; runuser -u postgres -- createdb -p "$PGPORT" $db 2>/dev/null
+  nice -n 19 runuser -u postgres -- pg_restore -p "$PGPORT" -d $db --no-owner "$f" >/dev/null 2>&1
+  n=$(runuser -u postgres -- psql -p "$PGPORT" -d $db -tAq -c 'select count(*) from erp_docs' 2>/dev/null)
+  runuser -u postgres -- dropdb -p "$PGPORT" --if-exists $db 2>/dev/null
+  LAST_VERIFY="$(date -Iseconds | cut -c1-16) $(basename "$f"): ${n:-FAILED} records"; log "verify: $LAST_VERIFY"
+}
+
 status_json() { jq -nc --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson tun "$TUN_OK" --arg url "$URL" --argjson heals "$HEALS" --arg lh "$LAST_HEAL" --argjson tr "$TUN_RESTARTS" '{pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,url:$url,heals:$heals,last_heal:$lh,tunnel_restarts:$tr}'; }
 
 run_cmd() { # $1 = command json
@@ -117,6 +144,9 @@ run_cmd() { # $1 = command json
     logs) res=$(jq -nc --arg run "$(printf '%s\n' "${RECENT[@]}")" --arg state "url=$URL | api=$API_OK $API_ERR | tunnel=$TUN_OK $TUN_ERR" \
               --arg tunnel "$(tail_f "$TLOG" 25)" --arg tunnel_old "$(tail_f "$TLOG.old" 10)" --arg api "$(journalctl -u sho3eb-api -n 15 --no-pager 2>/dev/null)" \
               --arg backups "$(ls -1t "$ROOT"/backups/*.dump 2>/dev/null | head -n 7 | xargs -r -n1 basename)" '{run:$run,state:$state,tunnel:$tunnel,tunnel_old:$tunnel_old,api:$api,backups:$backups}') ;;
+    verify_backup) verify_backup; res=$(jq -nc --arg v "$LAST_VERIFY" '$v') ;;
+    keepalive_on) KA_ON=true; res='"keep-alive on"' ;;
+    keepalive_off) KA_ON=false; res='"keep-alive off"' ;;
     reboot) res='"rebooting in 1 minute"' ;;
     *) ok=false; res='"unknown command"' ;;
   esac
@@ -141,8 +171,8 @@ beat() {
     --argjson dt "$(awk -v x="${dt:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" --argjson df "$(awk -v x="${df:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" \
     --argjson dbmb "$(awk -v x="$dbb" 'BEGIN{printf "%.1f",x/1048576}')" --arg boot "$(uptime -s | tr ' ' 'T')" --argjson port "${APIPORT:-3000}" \
     --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson tun "$TUN_OK" --argjson rv "$RUNNER_VER" --argjson heals "$HEALS" --arg lh "$LAST_HEAL" --arg le "$le" \
-    --argjson tr "$TUN_RESTARTS" --arg mc "$MY_CODE" --arg st "$STARTED" --arg lb "${lb:-}" \
-    '{host:$host,os:$os,cpu:$cpu,cores:$cores,ram_gb:$ram,ram_free_gb:$ramf,disk_total_gb:$dt,disk_free_gb:$df,db_mb:$dbmb,boot:$boot,api:$api,api_port:$port,pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,runner:$rv,heals:$heals,last_heal:$lh,last_err:$le,tunnel_restarts:$tr,my_code:$mc,runner_started:$st,last_backup:$lb,platform:"linux"}')
+    --argjson tr "$TUN_RESTARTS" --arg mc "$MY_CODE" --arg st "$STARTED" --arg lb "${lb:-}" --argjson ka "$KA_ON" --argjson kar "$KA_RUNS" --arg lv "$LAST_VERIFY" \
+    '{host:$host,os:$os,cpu:$cpu,cores:$cores,ram_gb:$ram,ram_free_gb:$ramf,disk_total_gb:$dt,disk_free_gb:$df,db_mb:$dbmb,boot:$boot,api:$api,api_port:$port,pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,runner:$rv,heals:$heals,last_heal:$lh,last_err:$le,tunnel_restarts:$tr,my_code:$mc,runner_started:$st,last_backup:$lb,keepalive:$ka,keepalive_runs:$kar,last_verify:$lv,platform:"linux"}')
   u=''; [ "$TUN_OK" = true ] && u="$URL"
   echo "$u" > "$ROOT/current-url.txt"
   main_rpc erp_server_beat "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" --arg url "$u" --argjson specs "$specs" '{_code:$code,_secret:$sec,_url:$url,_specs:$specs}')" | grep -q '"ok"' || { LAST_ERR='heartbeat failed'; log 'error: heartbeat failed'; }
@@ -184,6 +214,9 @@ while true; do
   # 5) daily backup + daily self-update check
   d=$(date +%Y-%m-%d)
   if [ "$d" != "$LAST_BACKUP_DAY" ] && [ "$(date +%-H)" -ge 2 ]; then ls "$ROOT"/backups/sho3eb-"$d"*.dump >/dev/null 2>&1 || backup >/dev/null; LAST_BACKUP_DAY="$d"; fi
+  if [ "$d" != "$LAST_VERIFY_DAY" ] && [ "$(date +%-H)" -ge 4 ] && [ "$PG_OK" = true ]; then LAST_VERIFY_DAY="$d"; verify_backup; fi
+  # 6) cloud idle-reclaim protection
+  if [ "$KA_ON" = true ] && [ $(( $(now) - LAST_KA )) -ge 600 ]; then keepalive; fi
   if [ $(( $(now) - LAST_UPD )) -ge 86400 ]; then LAST_UPD=$(now); r=$(self_update); case "$r" in updated*) exit 3 ;; esac; fi
   sleep 30
 done
