@@ -231,6 +231,7 @@ jobs:
             <uses-permission android:name="android.permission.VIBRATE"/>
             <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
             <uses-permission android:name="android.permission.WAKE_LOCK"/>
             <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -382,6 +383,7 @@ jobs:
 
             // ---------- الإشعارات ----------
             @JavascriptInterface public void notify(String title, String body, String tag) { Notif.show(app(), title, body, tag); }
+            @JavascriptInterface public void cancelCall() { Notif.cancelCall(app()); }
             @JavascriptInterface public void vibrate(int ms) {
               Vibrator v = app().getSystemService(Vibrator.class);
               if (v != null) v.vibrate(VibrationEffect.createOneShot(Math.max(20, ms), VibrationEffect.DEFAULT_AMPLITUDE));
@@ -981,7 +983,7 @@ jobs:
               perms.add("android.permission.RECORD_AUDIO");
               if (BuildConfig.APP.equals("rep") || BuildConfig.APP.equals("me") || BuildConfig.APP.equals("erp") || BuildConfig.APP.isEmpty()) { perms.add("android.permission.ACCESS_FINE_LOCATION"); perms.add("android.permission.ACCESS_COARSE_LOCATION"); }
               requestPermissions(perms.toArray(new String[0]), 2);
-              pendingTag = tagOf(getIntent());
+              pendingTag = tagOf(getIntent()); wake(pendingTag);
               w.loadUrl(Co.startUrl(this, 0));
               BgJob.schedule(this);
               if (Co.live(this)) LiveService.set(this, true);
@@ -991,7 +993,12 @@ jobs:
 
             private void openTag(String t) { if (w != null && !t.isEmpty()) w.evaluateJavascript("window.appOpenTag&&appOpenTag(" + JSONObject.quote(t) + ")", null); }
 
-            @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); openTag(tagOf(i)); }
+            @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); wake(tagOf(i)); openTag(tagOf(i)); }
+            private void wake(String t) {
+              if (t == null || !t.startsWith("call")) return;
+              try { if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); } } catch (Throwable ignored) {}
+              if (t.startsWith("calldecline")) Notif.cancelCall(this);
+            }
 
             @Override protected void onResume() { super.onResume(); if (w != null) w.evaluateJavascript("window.appResume&&appResume()", null); }
 
@@ -1053,7 +1060,8 @@ jobs:
           import android.media.RingtoneManager;
 
           public final class Notif {
-            static final String CH = "erp_msgs", CH_LIVE = "erp_live";
+            static final String CH = "erp_msgs", CH_LIVE = "erp_live", CH_CALL = "erp_calls";
+            static final int CALL_ID = 4242;
 
             static void channels(Context c) {
               NotificationManager nm = c.getSystemService(NotificationManager.class);
@@ -1066,6 +1074,15 @@ jobs:
                 ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
                     new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT).build());
                 nm.createNotificationChannel(ch);
+              }
+              if (nm.getNotificationChannel(CH_CALL) == null) {
+                NotificationChannel cc = new NotificationChannel(CH_CALL, "المكالمات الواردة", NotificationManager.IMPORTANCE_HIGH);
+                cc.setDescription("رنين المكالمات الصوتية والمرئية الواردة من التواصل");
+                cc.enableVibration(true); cc.setVibrationPattern(new long[]{0, 900, 600, 900, 600, 900});
+                cc.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                cc.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+                nm.createNotificationChannel(cc);
               }
               if (nm.getNotificationChannel(CH_LIVE) == null) {
                 NotificationChannel l = new NotificationChannel(CH_LIVE, "الاستقبال الفوري (صامت)", NotificationManager.IMPORTANCE_MIN);
@@ -1084,6 +1101,7 @@ jobs:
 
             static void show(Context c, String title, String body, String tag) {
               channels(c);
+              if (tag != null && tag.startsWith("call")) { ring(c, title, body, tag); return; }
               NotificationManager nm = c.getSystemService(NotificationManager.class);
               Notification.Builder b = new Notification.Builder(c, CH)
                   .setSmallIcon(R.drawable.ic_stat)
@@ -1103,6 +1121,30 @@ jobs:
                   .setContentTitle(c.getString(R.string.app_name))
                   .setContentText("استقبال الرسائل والمهام يعمل في الخلفية")
                   .setOngoing(true).setShowWhen(false).setContentIntent(open(c, "")).build();
+            }
+
+            static void ring(Context c, String title, String body, String tag) {
+              NotificationManager nm = c.getSystemService(NotificationManager.class);
+              String id = tag.indexOf(':') > 0 ? tag.substring(tag.indexOf(':') + 1) : "";
+              Notification.Builder b = new Notification.Builder(c, CH_CALL)
+                  .setSmallIcon(R.drawable.ic_stat)
+                  .setColor(Color.parseColor("#16a34a"))
+                  .setContentTitle(title).setContentText(body)
+                  .setCategory(Notification.CATEGORY_CALL)
+                  .setVisibility(Notification.VISIBILITY_PUBLIC)
+                  .setOngoing(true).setAutoCancel(true).setShowWhen(true).setWhen(System.currentTimeMillis())
+                  .setTimeoutAfter(45000)
+                  .setContentIntent(open(c, "call:" + id))
+                  .setFullScreenIntent(open(c, "call:" + id), true)
+                  .addAction(new Notification.Action.Builder(null, "✖ رفض", open(c, "calldecline:" + id)).build())
+                  .addAction(new Notification.Action.Builder(null, "📞 رد", open(c, "callanswer:" + id)).build());
+              Notification n = b.build();
+              n.flags |= Notification.FLAG_INSISTENT;
+              nm.notify(CALL_ID, n);
+            }
+
+            static void cancelCall(Context c) {
+              try { c.getSystemService(NotificationManager.class).cancel(CALL_ID); } catch (Throwable ignored) {}
             }
 
             private Notif() {}
