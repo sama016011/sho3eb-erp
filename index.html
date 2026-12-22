@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.22-EM';
+const BUILD='2026.12.22-EN';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -17360,6 +17360,145 @@ try{const _sclEL=scLoadList;scLoadList=async function(){const r=await _sclEL.app
  document.querySelectorAll('#sc_list button').forEach(b=>{const oc=b.getAttribute('onclick')||'';const m0=oc.match(/scEdit\("([^"]+)"\)/);if(!m0||b.parentNode.querySelector('.sc_bc'))return;const id=m0[1];const meta=M[id];const x=document.createElement('button');x.className='btn s sc_bc '+(meta&&meta.kind?'o':'g');x.title='نوع الشركة ونشاطها';x.textContent='🏷️';x.onclick=()=>bcSuperEdit(id);b.before(x);b.before(document.createTextNode(' '));
   const tr=b.closest('tr');const td=tr&&tr.children[1];if(td&&!td.querySelector('.sc_bcl'))td.insertAdjacentHTML('beforeend',`<div class="sc_bcl" style="font-size:11px;margin-top:3px">${meta&&meta.kind?'🏷️ '+esc(bcSummary(meta))+` <a href="javascript:void 0" onclick="bcSuperShow('${id}')">📘 الدليل</a>`:'<a href="javascript:void 0" class="low" onclick="bcSuperEdit(\''+id+'\')">🏷️ حدّد نوع الشركة ونشاطها</a>'}</div>`);});}catch(e){}return r;};}catch(e){}
 try{const _bssEL=bcSuperSave;bcSuperSave=async function(id){const r=await _bssEL.apply(this,arguments);try{window._bcAll=null;scLoadList();}catch(e){}return r;};}catch(e){}
+
+
+/* ===== EN-1: AI — documents analytics + bulk approval across every document type, stock balance counts ===== */
+const AID_PRE=new WeakMap();
+const AID_ST={draft:'مُحضَّر',submitted:'مُقدَّم',reviewed:'مُراجَع',accountReviewed:'مراجعة الحسابات',confirmed:'مؤكَّد',void:'ملغى'};
+const AID_VOU={RECEIPT:'سند قبض',PAYMENT:'سند دفع'};
+function aidStatusOf(d){const s=d.status||'draft';return s=='cancelled'?'void':s;}
+function aidTypeOk(t){if(AID_VOU[t])return canSee(t=='RECEIPT'?'receipts':'payments');if(t=='POS')return canSee('pos')||canSee('posinv');if(t=='MFG')return canSee('manufacture');return !!DOC_SECTION[t]&&canSee(DOC_SECTION[t]);}
+function aidLabel(t){return AID_VOU[t]||(t=='POS'?'فاتورة نقطة بيع':t=='MFG'?'أمر تصنيع':docLabel(t));}
+function aidAllTypes(){return [...new Set([...Object.keys(DOC_SECTION),'POS','MFG','RECEIPT','PAYMENT'])].filter(aidTypeOk);}
+function aidResolveTypes(arr){const all=aidAllTypes();if(!arr||!arr.length||arr.some(x=>/^(all|الكل|كل)$/i.test(String(x).trim())))return {types:all};const out=[],bad=[];
+ for(const x0 of arr){const x=String(x0||'').trim();if(!x)continue;const up=x.toUpperCase();if(all.includes(up)){out.push(up);continue;}const q=navNorm(x).replace(/^(ال)?(سندات|سند|فواتير|فاتوره)\s*/,'');
+  const SY={طلبات:'طلب',فواتير:'فاتوره',سندات:'سند',مردودات:'مرتجع',مرتجعات:'مرتجع',مردود:'مرتجع',عروض:'عرض',تحويلات:'تحويل',اوامر:'امر',طلبيات:'طلب',تسويات:'تسويه',مشتريات:'شراء',مشتري:'شراء',المشتريات:'شراء',مبيعات:'بيع',مبيع:'بيع',شري:'شراء',نقاط:'نقطه',اسعار:'سعر'};
+  const tok=v=>navNorm(v).replace(/[()]/g,' ').split(' ').map(w=>{w=w.replace(/^(و|ب|لل)?ال(?=..)/,'');return SY[w]||w;}).filter(w=>w&&!['سند','فاتوره','من','في','على','بين'].includes(w));
+  const qt=tok(x);let best=0,hit=[];all.forEach(t=>{const lt=tok(aidLabel(t));if(!lt.length||!qt.length)return;const mt=lt.filter(w=>qt.some(z=>z==w||(w.length>3&&z.startsWith(w))||(z.length>3&&w.startsWith(z))));if(mt.length<lt.length)return;const sc=mt.length*10-(lt.length-mt.length);if(sc>best){best=sc;hit=[t];}else if(sc==best)hit.push(t);});
+  if(!hit.length&&qt.length)all.forEach(t=>{const lt=tok(aidLabel(t));if(qt.every(w=>lt.some(z=>z==w||(w.length>3&&z.startsWith(w))||(z.length>3&&w.startsWith(z)))))hit.push(t);});
+  if(hit.length)out.push(...hit);else bad.push(x);}
+ return {types:[...new Set(out)],bad};}
+function aidStatusMatch(d,f){if(!f||f=='any')return true;const s=aidStatusOf(d);if(f=='unconfirmed')return s!='confirmed'&&s!='void';if(f=='pending')return s!='draft'&&s!='confirmed'&&s!='void';return s==f;}
+function aidAmount(d){if(AID_VOU[d.__t])return +d.amount||0;if(d.total!=null&&d.total!=='')return +d.total||0;return (d.items||[]).reduce((s,i)=>s+(+i.qty||0)*(+i.price||0),0);}
+async function aidLoad(a){const R=aidResolveTypes(a.types);const T=new Set(R.types);let L=[];
+ const needInv=[...T].some(t=>!AID_VOU[t]);const needVou=[...T].some(t=>AID_VOU[t]);
+ const [inv,vou]=await Promise.all([needInv?dbList('invoice'):[],needVou?dbList('voucher'):[]]);
+ inv.forEach(d=>{if(T.has(d.type)){d.__t=d.type;L.push(d);}});vou.forEach(v=>{if(T.has(v.kind)){v.__t=v.kind;L.push(v);}});
+ const dv=s=>s?(/^\d+$/.test(String(s))?+s:dnum(s)):null;const from=dv(a.from),to=dv(a.to);
+ if(from!=null)L=L.filter(d=>(+d.date||0)>=from);if(to!=null)L=L.filter(d=>(+d.date||0)<=to);
+ L=L.filter(d=>aidStatusMatch(d,a.status));
+ if(a.party){const q=navNorm(a.party);L=L.filter(d=>navNorm(d.partyName||d.party_name||'').includes(q)||navNorm(d.party||'')==q);}
+ if(a.branch){const bs=await dbList('branch');const b=aiFind(bs,a.branch,['name','code']);if(!b)return {error:'لم يُعثر على الفرع «'+a.branch+'»'};L=L.filter(d=>[d.branchId,d.branch,d.fromBranch,d.toBranch].includes(b._id));}
+ if(a.numbers&&a.numbers.length){const N=new Set(a.numbers.map(x=>String(x).trim().toLowerCase()));L=L.filter(d=>N.has(String(d.no||'').toLowerCase()));}
+ if(a.mine){const me=ST.user.username,nm=ST.user.name;L=L.filter(d=>[d.createdBy,d.cashier,d.by,d.updatedBy].some(x=>x&&(x==me||x==nm)));}
+ if(a.receipt&&a.receipt!='any'){const R2=poRecvMap(inv);L=L.filter(d=>{if(d.__t!='QORDER')return false;const st=poStatus(d,R2);d.__rc=st;const s=aidStatusOf(d);if(s=='void')return false;
+  if(a.receipt=='unreceived')return st.got<=0;if(a.receipt=='partial')return st.got>0&&st.got<st.ord;if(a.receipt=='received')return st.ord>0&&st.got>=st.ord;if(a.receipt=='open')return !(st.ord>0&&st.got>=st.ord);if(a.receipt=='late')return st.late&&!(st.ord>0&&st.got>=st.ord);return true;});
+  L.forEach(d=>{const rc=(d.__rc&&d.__rc.rc)||{q:{}};const left={};d.__left=(d.items||[]).reduce((s,i)=>{const k=i.productId;const got=Math.min(+i.qty||0,left[k]!=null?left[k]:(rc.q[k]||0));left[k]=(left[k]!=null?left[k]:(rc.q[k]||0))-got;return s+Math.max(0,(+i.qty||0)-got)*(+i.price||0);},0);});}
+ return {L,types:R.types,bad:R.bad||[],inv};}
+async function aidReport(a){const X=await aidLoad(a);if(X.error)return X;const {L}=X;if(!X.types.length)return {error:'لا توجد أنواع سندات مسموح لك بها'+(X.bad.length?' (غير معروف: '+X.bad.join('، ')+')':'')};
+ const val=L.reduce((s,d)=>s+aidAmount(d),0),paid=L.reduce((s,d)=>s+(AID_VOU[d.__t]?0:(+d.paid||0)),0);const left=L.reduce((s,d)=>s+(d.__left||0),0);
+ const gb=a.group_by||'type';const key=d=>gb=='status'?AID_ST[aidStatusOf(d)]:gb=='party'?(d.partyName||'—'):gb=='branch'?aqBranchName(d.branchId||d.fromBranch||''):gb=='month'?(d.date?dstr(+d.date).slice(0,7):'—'):gb=='user'?(d.createdBy||d.cashier||'—'):gb=='none'?'الإجمالي':aidLabel(d.__t);
+ const G={};L.forEach(d=>{const k=key(d);const o=G[k]=G[k]||{k,c:0,v:0,l:0};o.c++;o.v+=aidAmount(d);o.l+=d.__left||0;});
+ const grp=Object.values(G).sort((x,y)=>y.v-x.v).map(o=>a.receipt?[o.k,o.c,r2(o.v),r2(o.l)]:[o.k,o.c,r2(o.v)]);
+ const list=(a.list||L.length<=15)?L.slice().sort((x,y)=>(+y.date||0)-(+x.date||0)).slice(0,Math.min(200,+a.limit||30)).map(d=>({no:d.no,type:aidLabel(d.__t),date:d.date?dstr(+d.date):'',party:d.partyName||'',status:AID_ST[aidStatusOf(d)],value:r2(aidAmount(d)),...(d.__rc?{received_pct:d.__rc.pct,remaining_value:r2(d.__left||0),late:d.__rc.late}:{})})):undefined;
+ const stL=a.status&&a.status!='any'?(a.status=='unconfirmed'?'غير المؤكدة':a.status=='pending'?'قيد الاعتماد':'بحالة '+AID_ST[a.status]):'';
+ const rcL={unreceived:'التي لم تُستلم',partial:'المستلمة جزئيًا',received:'المستلمة بالكامل',open:'غير المكتملة الاستلام',late:'المتأخرة عن موعد الاستلام'}[a.receipt]||'';
+ const scope=(X.types.length>6?'كل السندات':X.types.map(aidLabel).join('، '))+(stL?' '+stL:'')+(rcL?' '+rcL:'');
+ return {title:'تحليل السندات: '+scope,summary:`${scope}: **${L.length}** سند بقيمة **${m(r2(val))}**${paid?` • المدفوع منها ${m(r2(paid))}`:''}${a.receipt?` • قيمة المتبقي دون استلام **${m(r2(left))}**`:''}`,
+  count:L.length,value:r2(val),paid:r2(paid),...(a.receipt?{remaining_value:r2(left)}:{}),head:a.receipt?['البند','العدد','القيمة','المتبقي دون استلام']:['البند','العدد','القيمة'],rows:grp,documents:list,unknown_types:X.bad.length?X.bad:undefined};}
+// ---- one document: open it the same way a user would, then run the approval steps (all side effects: stock, journals, notifications)
+function aidHandler(t){if(t=='TRANSFER')return {open:id=>trOpen(id),adv:x=>trAdvance(x),st:()=>TR.status||'draft'};if(t=='MFG')return {open:id=>mfOpen(id),adv:x=>mfAdvance(x),st:()=>MF.status||'draft'};if(DOCS[t])return {open:id=>openDoc(t,id),adv:x=>docAdvance(x),st:()=>DOC.status||'draft'};return null;}
+function aidPlan(d,action){const t=d.__t;let s=aidStatusOf(d);if(s=='void')return {err:'السند ملغى'};
+ if(AID_VOU[t]){if(action!='confirm')return {err:'سندات القبض والدفع تُؤكَّد فقط'};if(s=='confirmed')return {err:'مؤكد مسبقًا'};return {steps:['confirm']};}
+ if(!aidHandler(t))return {err:'هذا النوع لا يدعم الاعتماد الجماعي'};
+ if(action=='confirm'){if(s=='confirmed')return {err:'مؤكد مسبقًا'};const steps=[];for(let i=0;i<6&&s!='confirmed';i++){const nx=flowNext(s,t);if(!nx)break;if(!canDoc(nx.perm,t))return {err:'لا تملك صلاحية «'+(DOC_ACTION_LABEL[nx.perm]||nx.perm)+'» لهذا النوع',perm:true};steps.push(nx.perm);s=nx.status;}return steps.length?{steps}:{err:'لا توجد مرحلة تالية'};}
+ const st=flowStep(s,action,t);if(!st)return {err:'الإجراء غير متاح في مرحلة «'+AID_ST[s]+'»'};if(!st.perm)return {err:'لا تملك صلاحية هذا الإجراء',perm:true};return {steps:[action]};}
+async function aidRunOne(d,P){const t=d.__t;let last='';const ot=toast;toast=x=>{last=String(x);try{ot(x);}catch(e){}};
+ try{if(AID_VOU[t]){await vouOpen(t,d._id);await aiSleep(250);await vouSave('confirmed');const v=(await dbList('voucher')).find(x=>x._id==d._id)||{};return v.status=='confirmed'?{ok:true,to:'confirmed'}:{ok:false,why:last||'لم يُؤكَّد'};}
+  const H=aidHandler(t);await H.open(d._id);await aiSleep(250);for(const step of P.steps){const before=H.st();await H.adv(step);await aiSleep(60);if(H.st()==before)return {ok:false,why:last||'تعذر تنفيذ «'+(DOC_ACTION_LABEL[step]||step)+'»',at:AID_ST[before]};}
+  return {ok:true,to:H.st()};}catch(e){return {ok:false,why:e.message||String(e)};}finally{toast=ot;}}
+async function aidPrepare(a){const X=await aidLoad(a);if(X.error)return X;let L=X.L.filter(d=>aidTypeOk(d.__t));const max=Math.min(300,+a.limit||300);const plans=L.map(d=>({d,p:aidPlan(d,a.action)}));
+ const go=plans.filter(x=>x.p.steps),skip=plans.filter(x=>!x.p.steps);return {X,go:go.slice(0,max),over:Math.max(0,go.length-max),skip};}
+async function aidBulk(a,P0){const back=ST.page;const pr=(P0&&!P0.error)?P0:await aidPrepare(a);if(pr.error)return pr;const {go,skip}=pr;if(!go.length)return {done:0,message:'لا توجد سندات قابلة للتنفيذ',skipped:skip.slice(0,30).map(x=>({no:x.d.no,type:aidLabel(x.d.__t),why:x.p.err})),skipped_count:skip.length};
+ const res=[];let i=0;for(const x of go){i++;AI.stage=`⚙️ ${DOC_ACTION_LABEL[a.action]||a.action} ${i}/${go.length} — ${x.d.no||''}`;try{aiRenderMsgs();}catch(e){}const r=await aidRunOne(x.d,x.p);res.push({no:x.d.no,type:aidLabel(x.d.__t),value:r2(aidAmount(x.d)),...r});}
+ AI.stage='';try{if(back&&PAGES[back])aidGoBack(back);}catch(e){}
+ const ok=res.filter(r=>r.ok),bad=res.filter(r=>!r.ok);try{await auditLog&&auditLog('ai_bulk',{action:a.action,ok:ok.length,fail:bad.length});}catch(e){}
+ return {action:DOC_ACTION_LABEL[a.action]||a.action,done:ok.length,done_value:r2(ok.reduce((s,r)=>s+r.value,0)),failed:bad.length,failures:bad.slice(0,40),skipped_count:skip.length,skipped:skip.slice(0,20).map(x=>({no:x.d.no,type:aidLabel(x.d.__t),why:x.p.err})),not_processed_over_limit:pr.over||0,done_numbers:ok.slice(0,60).map(r=>r.no)};}
+function aidGoBack(k){try{if(typeof go=='function')go(k);else PAGES[k]&&PAGES[k]();}catch(e){}}
+// ---- stock balance counts
+async function aidStock(a){const cx=await aqCtx();const S=await aqStockMap();const br=a.branch?aiFind(S.bs,a.branch,['name','code']):null;if(a.branch&&!br)return {error:'لم يُعثر على الفرع «'+a.branch+'»'};
+ let P=cx.prods.filter(p=>p.active!==false&&p.track!==false&&p.kind!='service');const f=(k,v)=>{if(v){const n=navNorm(v);P=P.filter(p=>navNorm(p[k]).includes(n));}};f('category',a.category);f('brand',a.brand);f('material',a.material);
+ const B={pos:[],zero:[],neg:[]};P.forEach(p=>{const q=r2(aqQty(p,S,br&&br._id));const o={name:p.name,sku:p.sku||p.code||'',qty:q,value:r2(q*(+p.cost||0)),min:+p.min||0};(q>0?B.pos:q<0?B.neg:B.zero).push(o);});
+ const low=B.pos.filter(o=>o.min&&o.qty<=o.min);const V=L=>r2(L.reduce((s,o)=>s+o.value,0));const scope=(br?'فرع '+br.name:'كل الفروع (الشركة)')+(a.category?' — تصنيف '+a.category:'')+(a.brand?' — ماركة '+a.brand:'');
+ const pick=a.show||'';const listOf={positive:B.pos,zero:B.zero,negative:B.neg,low}[pick];
+ return {title:'أرصدة الأصناف — '+scope,summary:`${scope}: إجمالي **${P.length}** صنف مخزني • لها رصيد **${B.pos.length}** (قيمة ${m(V(B.pos))}) • بدون رصيد **${B.zero.length}** • رصيد سالب **${B.neg.length}**${B.neg.length?` (${m(V(B.neg))})`:''} • عند/تحت حد الطلب **${low.length}**`,
+  total_items:P.length,with_stock:B.pos.length,zero_stock:B.zero.length,negative_stock:B.neg.length,below_min:low.length,stock_value:V(B.pos),negative_value:V(B.neg),
+  head:['الحالة','عدد الأصناف','القيمة'],rows:[['لها رصيد',B.pos.length,V(B.pos)],['بدون رصيد',B.zero.length,0],['رصيد سالب',B.neg.length,V(B.neg)],['عند/تحت حد الطلب',low.length,V(low)]],
+  items:listOf?listOf.slice().sort((x,y)=>pick=='negative'?x.qty-y.qty:y.value-x.value).slice(0,Math.min(300,+a.limit||50)):undefined};}
+try{
+ const TYPES_DESC=()=>aidAllTypes().map(t=>t+'='+aidLabel(t)).join('، ');
+ Object.assign(AI_TOOLS,{
+  documents_report:{l:'تحليل السندات',d:'عدد وقيمة أي سندات في البرنامج حسب النوع والحالة والفترة والطرف والفرع — مثل: كم قيمة طلبات الشراء المحضرة؟ كم طلبات الشراء التي لم تُستلم؟ كم فواتير المبيعات المؤكدة هذا الشهر؟ ما السندات غير المؤكدة؟ types: أكواد الأنواع أو أسماؤها أو all. status: draft(مُحضَّر) | submitted(مُقدَّم) | reviewed(مُراجَع) | accountReviewed | confirmed(مؤكَّد) | void(ملغى) | unconfirmed (كل غير المؤكد) | pending (قيد الاعتماد) | any. receipt (لطلبات الشراء QORDER فقط): unreceived | partial | received | open | late. group_by: type|status|party|branch|month|user|none. list=true لعرض السندات نفسها. from/to بصيغة YYYY-MM-DD. mine=true لسندات المستخدم نفسه.',
+   s:S_({types:arr({type:'string'},'أنواع السندات'),status:{type:'string',enum:['any','draft','submitted','reviewed','accountReviewed','confirmed','void','unconfirmed','pending']},receipt:{type:'string',enum:['any','unreceived','partial','received','open','late']},party:str('العميل/المورد'),branch:str('الفرع'),from:str('من تاريخ'),to:str('إلى تاريخ'),group_by:{type:'string',enum:['type','status','party','branch','month','user','none']},list:bool('عرض السندات'),limit:num('عدد السندات المعروضة'),numbers:arr({type:'string'},'أرقام سندات محددة'),mine:bool('سنداتي فقط')}),
+   vis:()=>aidAllTypes().length>0,p:()=>aidAllTypes().length?true:'لا تملك صلاحية أي سندات',f:aidReport},
+  bulk_document_action:{l:'اعتماد السندات جماعيًا',w:true,d:'ينفّذ إجراء الاعتماد على كل السندات المطابقة دفعة واحدة وبنفس صلاحيات المستخدم وخطوات دورة الاعتماد (مثل: أكّد كل طلبات الشراء المحضرة). action: confirm (يمرّر السند في كل المراحل المسموح بها حتى التأكيد) | submit | review | accountReview | reject (إرجاع للتحضير). نفس فلاتر documents_report (types, status, receipt, party, branch, from, to, numbers, mine). السندات التي لا يملك المستخدم صلاحية مرحلتها تُتخطّى ويُذكر السبب. الحد 300 سند في المرة.',
+   s:S_({action:{type:'string',enum:['confirm','submit','review','accountReview','reject']},types:arr({type:'string'},'أنواع السندات'),status:{type:'string',enum:['any','draft','submitted','reviewed','accountReviewed','unconfirmed','pending']},receipt:{type:'string',enum:['any','unreceived','partial','received','open','late']},party:str(''),branch:str(''),from:str(''),to:str(''),numbers:arr({type:'string'},''),mine:bool(''),limit:num('')},['action','types']),
+   vis:()=>aidAllTypes().length>0,
+   pre:async a=>{const pr=await aidPrepare(a);AID_PRE.set(a,{prep:pr});if(pr.error)return pr.error;const val=pr.go.reduce((s,x)=>s+aidAmount(x.d),0);const by={};pr.go.forEach(x=>{const k=aidLabel(x.d.__t);by[k]=(by[k]||0)+1;});
+    return `${DOC_ACTION_LABEL[a.action]||a.action} ${pr.go.length} سند بقيمة ${m(r2(val))}${Object.keys(by).length?'\n'+Object.entries(by).map(([k,v])=>'• '+k+': '+v).join('\n'):''}${pr.skip.length?'\nسيُتخطّى '+pr.skip.length+' سند (مؤكد مسبقًا أو خارج الصلاحية)':''}${pr.over?'\nتجاوز الحد: '+pr.over+' سند يحتاج دفعة أخرى':''}`;},
+   p:a=>{const R=aidResolveTypes(a.types);if(!R.types.length)return 'لا توجد أنواع سندات مسموح لك بها';return true;},
+   sum:a=>(AID_PRE.get(a)||{}).s||((DOC_ACTION_LABEL[a.action]||a.action)+' السندات المطابقة'),
+   f:async a=>{const P0=(AID_PRE.get(a)||{}).prep;if(P0&&!P0.error&&!P0.go.length)return {done:0,message:'لا توجد سندات قابلة للتنفيذ ضمن صلاحياتك',skipped:P0.skip.slice(0,30).map(x=>({no:x.d.no,type:aidLabel(x.d.__t),why:x.p.err})),skipped_count:P0.skip.length};return aidBulk(a,P0);}},
+  stock_counts:{l:'أعداد أرصدة الأصناف',d:'كم صنف له رصيد / بدون رصيد / رصيد سالب / عند حد الطلب في الشركة كلها أو فرع محدد، مع القيم. show: positive|zero|negative|low لعرض قائمة الأصناف نفسها. فلاتر: branch, category, brand, material.',
+   s:S_({branch:str('الفرع (فارغ = الشركة)'),category:str(''),brand:str(''),material:str(''),show:{type:'string',enum:['','positive','zero','negative','low']},limit:num('')}),p:()=>aiSecOk('stockreport','products','reorder','pos'),f:aidStock}
+ });
+ // tools with a `pre` step compute an exact preview (count + value) before the user is asked to approve
+ const _aiExecEN=aiExec;aiExec=async function(cl){const T=AI_TOOLS[cl&&cl.name];const apOld=window._apAsking;if(T&&T.w){window._apAsking=true;window._apNote={text:'عبر المساعد الذكي بطلب '+(ST.user&&(ST.user.name||ST.user.username)||''),at:Date.now()};}try{if(T&&T.pre){cl.args=cl.args||{};try{const perm=T.p?T.p(cl.args):true;if(perm===true){const s=await T.pre(cl.args);const o=AID_PRE.get(cl.args)||{};o.s=s;AID_PRE.set(cl.args,o);}}catch(e){}}return await _aiExecEN.apply(this,arguments);}finally{if(T&&T.w){window._apAsking=apOld||false;}}};
+ const _aiSysEN=aiSystem;aiSystem=function(){return _aiSysEN.apply(this,arguments)+`
+## السندات والاعتماد الجماعي
+- أي سؤال عن عدد أو قيمة سندات (محضرة، مقدمة، مؤكدة، ملغاة، غير مؤكدة، لم تُستلم، مستلمة جزئيًا، متأخرة...) لأي نوع → documents_report، ثم أجب بالعدد والقيمة بوضوح.
+- طلب تأكيد/تقديم/مراجعة/إرجاع مجموعة سندات (مثل «أكّد طلبات الشراء المحضرة») → bulk_document_action مباشرة بالفلاتر المناسبة (status=draft للمحضرة). لا تستدعِ document_action سندًا سندًا. التنفيذ يتم بصلاحيات المستخدم الحالي فقط، ثم اذكر ما نُفّذ وما تُخطّي ولماذا.
+- «كم صنف له رصيد / بدون رصيد / بالسالب» → stock_counts (show لعرض القائمة).
+- أنواع السندات المتاحة للمستخدم: ${TYPES_DESC()}.`;};
+}catch(e){console.warn('EN ai',e);}
+/* ===== EN-2: company sections with their sub-screens (super panel + owner settings) — e.g. hide «مركز العمليات» inside «الرئيسية» ===== */
+const MOD_KEEP=['dashboard','settings','users'];
+function modHidden(){return (ST.mods||[]).filter(x=>String(x).startsWith('!')).map(x=>String(x).slice(1));}
+modPickerHtml=function(sel,id){sel=Array.isArray(sel)&&sel.length?sel:null;const hid=new Set((sel||[]).filter(x=>String(x).startsWith('!')).map(x=>String(x).slice(1)));const grpSel=sel?sel.filter(x=>!String(x).startsWith('!')):null;const anyG=grpSel&&grpSel.length;
+ return `<div id="${id}" class="modpk" style="margin-top:6px"><div class="bar" style="gap:6px;margin-bottom:6px"><button type="button" class="btn o s" onclick="modPkAll('${id}',true)">✔️ الكل</button><button type="button" class="btn o s" onclick="modPkAll('${id}',false)">✖️ لا شيء</button><button type="button" class="btn o s" onclick="modPkOpen('${id}')">▾ عرض الأقسام الفرعية</button><span class="muted" style="font-size:11px">اضغط ▸ بجانب أي قسم لاختيار شاشاته</span></div>
+ <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px">${NAV.map((g,gi)=>{const fixed=MOD_FIXED.includes(g.grp);const on=fixed||!anyG||grpSel.includes(g.grp);const items=g.items||[];
+  return `<div class="mpg" data-g="${esc(g.grp)}" style="border:1px solid var(--line,#e5e7eb);border-radius:8px;padding:5px 8px"><div style="display:flex;align-items:center;gap:6px"><input type="checkbox" class="mpg_c" value="${esc(g.grp)}" style="width:auto" ${on?'checked':''} ${fixed?'disabled':''} onchange="modPkGrp(this)"><b style="font-size:13px;flex:1">${esc(g.grp)}</b>${items.length>1||fixed?`<a href="javascript:void 0" style="text-decoration:none;font-size:12px" onclick="const s=this.closest('.mpg').querySelector('.mps');s.hidden=!s.hidden;this.textContent=s.hidden?'▸ '+${items.length}:'▾'">▸ ${items.length}</a>`:''}</div>
+  <div class="mps" hidden style="margin:4px 20px 0 0">${items.map(i=>{const keep=MOD_KEEP.includes(i[0]);return `<label style="display:flex;gap:5px;align-items:center;margin:0;font-size:12px;font-weight:400"><input type="checkbox" class="mps_c" value="${esc(i[0])}" style="width:auto" ${keep?'checked disabled':(hid.has(i[0])?'':'checked')} ${on?'':'disabled'}> ${i[2]||''} ${esc(i[1])}</label>`;}).join('')}</div></div>`;}).join('')}</div></div>`;};
+function modPkGrp(cb){const box=cb.closest('.mpg');box.querySelectorAll('.mps_c').forEach(x=>{if(!MOD_KEEP.includes(x.value))x.disabled=!cb.checked;});}
+function modPkAll(id,v){document.querySelectorAll('#'+id+' .mpg_c:not(:disabled)').forEach(c=>{c.checked=v;modPkGrp(c);});if(v)document.querySelectorAll('#'+id+' .mps_c:not(:disabled)').forEach(c=>c.checked=true);}
+function modPkOpen(id){const S=[...document.querySelectorAll('#'+id+' .mps')];const open=S.some(s=>s.hidden);S.forEach(s=>s.hidden=!open);}
+modPicked=function(id){const root=document.getElementById(id);if(!root)return [];
+ if(!root.classList.contains('modpk')){const L=[...root.querySelectorAll('input:checked')].map(e=>e.value);return L.length>=modGroups().length?[]:L;}
+ const G=[...root.querySelectorAll('.mpg')];const groups=[],hidden=[];G.forEach(g=>{const c=g.querySelector('.mpg_c');if(!c.checked)return;groups.push(c.value);g.querySelectorAll('.mps_c').forEach(x=>{if(!x.checked&&!x.disabled)hidden.push('!'+x.value);});});
+ if(groups.length>=G.length&&!hidden.length)return [];return groups.concat(hidden);};
+// hidden screens apply on top of every earlier section rule
+try{const _csEN=canSee;canSee=function(k){try{if(ST.mods&&!ST.isSuper&&!MOD_KEEP.includes(k)&&ST.mods.includes('!'+k))return false;}catch(e){}return _csEN.apply(this,arguments);};}catch(e){}
+// an owner who changes the business classification keeps the screens they hid
+try{const _bcApEN=bcApply;bcApply=async function(){const hid=(ST.mods||[]).filter(x=>String(x).startsWith('!'));const r=await _bcApEN.apply(this,arguments);try{if(hid.length){let m=await kvGet('modules',null);m=Array.isArray(m)&&m.length?m:modGroups();m=m.filter(x=>!String(x).startsWith('!')).concat(hid);await kvSet('modules',m);ST.mods=m;navRefresh&&navRefresh();}}catch(e){}return r;};}catch(e){}
+/* ===== EN-3: subcontractor contract attachments (signed contract, guarantees, insurance, drawings, invoices…) ===== */
+const CS_ATT_KIND={contract:'📝 العقد الموقّع',guarantee:'🏦 ضمان بنكي',insurance:'🛡️ تأمين',drawing:'📐 رسومات/مخططات',bill:'🧾 مستخلص/فاتورة',letter:'✉️ مراسلات',other:'📎 أخرى'};
+async function csShrink(f){if(!/^image\//.test(f.type)||f.size<350000)return fileToData(f);const url=await fileToData(f);return await new Promise(res=>{const im=new Image();im.onload=()=>{const k=Math.min(1,1800/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.78));};im.onerror=()=>res(url);im.src=url;});}
+function csAttHtml(){const A=(window._csCur&&window._csCur.att)||[];return `<div style="margin-top:12px;border-top:1px dashed var(--line,#ddd);padding-top:8px" id="cs_attbox"><b>📎 مرفقات العقد (${A.length})</b>
+ <table style="margin-top:4px">${A.map((a,i)=>`<tr><td>${CS_ATT_KIND[a.kind]||CS_ATT_KIND.other}</td><td><a href="${a.data}" download="${esc(a.name)}" target="_blank">${/^data:image\//.test(a.data||'')?'🖼️':'📄'} ${esc(a.name)}</a>${a.note?`<div class="muted" style="font-size:11px">${esc(a.note)}</div>`:''}</td><td class="muted" style="font-size:11px">${((a.size||0)/1024).toFixed(0)} ك.ب<br>${a.at?new Date(a.at).toLocaleDateString('ar-SA-u-ca-gregory'):''} ${esc(a.by||'')}</td><td><a class="btn o s" href="${a.data}" target="_blank" title="عرض">👁️</a> <button type="button" class="btn r s" title="حذف" onclick="csAttDel(${i})">🗑️</button></td></tr>`).join('')||'<tr><td class="muted">لا توجد مرفقات بعد — أضف العقد الموقّع والضمانات والتأمين والمخططات.</td></tr>'}</table>
+ <div class="bar" style="gap:4px;margin-top:4px"><select id="cs_ak" style="width:auto">${Object.entries(CS_ATT_KIND).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select><input id="cs_an" placeholder="ملاحظة (اختياري)" style="flex:1;min-width:120px"><input type="file" id="cs_af" multiple accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.dwg,.zip"><button type="button" class="btn s" onclick="csAttAdd()">⬆️ إرفاق</button></div><div class="muted" style="font-size:11px">الصور تُضغط تلقائيًا • الحد 2 م.ب للملف</div></div>`;}
+function csAttDraw(){const b=$('#cs_attbox');if(b)b.outerHTML=csAttHtml();}
+async function csAttAdd(){const fs=$('#cs_af').files;if(!fs||!fs.length)return toast('اختر ملفًا');const C=window._csCur;C.att=C.att||[];let n=0;
+ for(const f of fs){const data=await csShrink(f);const size=Math.round((data.length-data.indexOf(',')-1)*3/4);if(size>2100000){toast('ملف كبير (>2MB): '+f.name);continue;}C.att.push({kind:$('#cs_ak').value,note:$('#cs_an').value.trim(),name:f.name,size,data,at:Date.now(),by:ST.user.name||ST.user.username});n++;}
+ if(!n)return;if(C._id){await csAttPersist();toast('✅ أُرفق '+n+' ملف');}else toast('📎 أُضيف '+n+' ملف — سيُحفظ مع العقد');csAttDraw();}
+async function csAttDel(i){if(!confirm('حذف المرفق؟'))return;const C=window._csCur;C.att.splice(i,1);if(C._id)await csAttPersist();csAttDraw();}
+async function csAttPersist(){const C=window._csCur;const S=await dbList('csub');const cur=S.find(x=>x._id==C._id);if(!cur)return;const d=stripMeta(cur);d.att=C.att||[];d.updatedAt=Date.now();await dbPut('csub',C._id,d);}
+try{const _csEditEN=csEdit;csEdit=async function(id,pid){const r=await _csEditEN.apply(this,arguments);try{const C=window._csCur;if(C){C.att=C.att||[];const bars=[...document.querySelectorAll('#mbox > .bar')];const last=bars[bars.length-1];if(last&&!$('#cs_attbox'))last.insertAdjacentHTML('beforebegin',csAttHtml());}}catch(e){}return r;};}catch(e){}
+try{const _csTableEN=csTable;csTable=function(L){let h=_csTableEN.apply(this,arguments);try{(L||[]).forEach(s=>{const n=(s.att||[]).length;if(n)h=h.replace(`onclick="csEdit('${s._id}')">📂</button>`,`onclick="csEdit('${s._id}')">📂</button> <span class="pill" title="مرفقات">📎 ${n}</span>`);});}catch(e){}return h;};}catch(e){}
+
+
+try{const _scmEN=scModsDlg;scModsDlg=async function(){const r=await _scmEN.apply(this,arguments);try{const b=$('#mbox');b.style.maxWidth='1150px';b.style.width='96vw';}catch(e){}return r;};}catch(e){}
+try{const _bssEN=bcSuperSave;bcSuperSave=async function(id){let hid=[];try{const cur=await mrpc('erp_company_modules',{_company:id});hid=(cur||[]).filter(x=>String(x).startsWith('!'));}catch(e){}const keep=$('#se_mods')&&$('#se_mods').checked;const r=await _bssEN.apply(this,arguments);
+ try{if(hid.length&&keep){let m=await mrpc('erp_company_modules',{_company:id});m=(Array.isArray(m)&&m.length?m:modGroups()).filter(x=>!String(x).startsWith('!')).concat(hid);await rpc('erp_company_modules_set',{_token:ST.token,_company:id,_mods:m});}}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
