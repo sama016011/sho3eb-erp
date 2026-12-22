@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 7
+# RUNNER_VERSION: 8
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -8,9 +8,11 @@
 # - Hourly config check (server code/secret), daily backup (14 days), daily self-update
 # - Cloud VMs (Oracle Always Free): useful periodic work keeps the VM above the idle-reclaim threshold
 #   (database maintenance, backup compression + restore verification, and a low-priority CPU burst)
+# - v8: permanent HTTPS link https://<public-ip>.sslip.io (Caddy + free Let's Encrypt certificate) when ports 80/443 are open;
+#   the Cloudflare quick tunnel stays as an automatic fallback
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=7
+RUNNER_VER=8
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -27,6 +29,7 @@ PG_OK=false; API_OK=false; TUN_OK=false; URL=''
 PG_FAIL=0; API_FAIL=0; TUN_FAIL=0; TUN_RESTARTS=0
 TUN_START=0; LAST_TUN_RESTART=0; LAST_BEAT=0; LAST_CFG=0; LAST_UPD=$(date +%s); LAST_BACKUP_DAY=''; MY_CODE=''
 STARTED=$(date -Iseconds)
+ST_OK=false; ST_DOM=''; ST_ERR=''; LAST_ST=0; ST_RUNS=0
 LAST_KA=0; KA_RUNS=0; LAST_VERIFY=''; LAST_VERIFY_DAY=''; KA_ON=false
 is_oracle() { grep -qi 'oraclecloud' /sys/class/dmi/id/chassis_asset_tag 2>/dev/null || [ "$(c keepAlive)" = true ]; }
 is_oracle && [ "$(c keepAlive)" != false ] && KA_ON=true
@@ -147,6 +150,7 @@ run_cmd() { # $1 = command json
     verify_backup) verify_backup; res=$(jq -nc --arg v "$LAST_VERIFY" '$v') ;;
     keepalive_on) KA_ON=true; res='"keep-alive on"' ;;
     keepalive_off) KA_ON=false; res='"keep-alive off"' ;;
+    stable_url) stable_check; res=$(stable_json) ;;
     reboot) res='"rebooting in 1 minute"' ;;
     *) ok=false; res='"unknown command"' ;;
   esac
@@ -156,6 +160,61 @@ run_cmd() { # $1 = command json
   [ "$cmd" = reboot ] && [ "$ok" = true ] && shutdown -r +1 'Sho3eb server restart requested from the admin panel'
   if [ "$cmd" = update_runner ] && echo "$res" | grep -q 'updated to'; then exit 3; fi
 }
+
+# ---- permanent link: https://<ip-with-dashes>.sslip.io -> Caddy (auto HTTPS) -> local API. Free, no domain needed.
+caddy_bin() { command -v caddy 2>/dev/null || { [ -x /usr/local/bin/caddy ] && echo /usr/local/bin/caddy; }; }
+stable_install() {
+  [ -n "$(caddy_bin)" ] && return 0
+  log 'stable: installing caddy'
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q caddy >/dev/null 2>&1 && [ -n "$(caddy_bin)" ] && return 0
+  local a; case "$(uname -m)" in aarch64|arm64) a=arm64 ;; *) a=amd64 ;; esac
+  local v t; v=$(curl -fsSL -m 30 https://api.github.com/repos/caddyserver/caddy/releases/latest | jq -r '.tag_name // empty' | sed 's/^v//'); v=${v:-2.8.4}
+  t=$(mktemp -d); curl -fsSL -m 180 "https://github.com/caddyserver/caddy/releases/download/v$v/caddy_${v}_linux_$a.tar.gz" -o "$t/c.tgz" && tar -xzf "$t/c.tgz" -C "$t" caddy && install -m 755 "$t/caddy" /usr/local/bin/caddy; rm -rf "$t"
+  [ -n "$(caddy_bin)" ] || { ST_ERR='caddy install failed'; return 1; }
+  id caddy >/dev/null 2>&1 || useradd --system --home /var/lib/caddy --create-home --shell /usr/sbin/nologin caddy
+  return 0
+}
+stable_ports() { # Oracle Ubuntu images ship iptables rules that reject everything except SSH
+  local p; for p in 80 443; do iptables -C INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p tcp -m state --state NEW --dport $p -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport $p -j ACCEPT; done
+  command -v netfilter-persistent >/dev/null && netfilter-persistent save >/dev/null 2>&1
+  [ -d /etc/iptables ] && iptables-save > /etc/iptables/rules.v4 2>/dev/null; true
+}
+stable_check() {
+  local ip h; ST_RUNS=$((ST_RUNS+1)); LAST_ST=$(now)
+  ip=$(curl -fsS -m 10 https://api.ipify.org 2>/dev/null || curl -fsS -m 10 https://checkip.amazonaws.com 2>/dev/null); ip=$(echo "$ip" | tr -d '[:space:]')
+  echo "$ip" | grep -qE '^[0-9]+(\.[0-9]+){3}$' || { ST_OK=false; ST_ERR='no public IPv4'; return 1; }
+  local dom="${ip//./-}.sslip.io"
+  stable_install || { ST_OK=false; return 1; }
+  stable_ports
+  if [ "$dom" != "$ST_DOM" ] || ! systemctl is-active --quiet sho3eb-caddy; then
+    ST_DOM="$dom"; mkdir -p /etc/caddy /var/lib/caddy; chown caddy: /var/lib/caddy 2>/dev/null
+    printf '{\n  email admin@%s\n}\n%s {\n  encode gzip\n  reverse_proxy 127.0.0.1:%s\n}\n' "$dom" "$dom" "${APIPORT:-3000}" > /etc/caddy/Sho3eb.caddyfile
+    systemctl disable --now caddy >/dev/null 2>&1
+    cat > /etc/systemd/system/sho3eb-caddy.service <<UNIT
+[Unit]
+Description=Sho3eb permanent HTTPS link (Caddy)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=caddy
+Group=caddy
+Environment=XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy
+ExecStart=$(caddy_bin) run --config /etc/caddy/Sho3eb.caddyfile --adapter caddyfile
+Restart=always
+RestartSec=10
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload; systemctl enable --now sho3eb-caddy >/dev/null 2>&1; systemctl restart sho3eb-caddy; log "stable: caddy for $dom"; sleep 25
+  fi
+  # a valid certificate is only issued when ports 80/443 are reachable from the internet, so this check proves the whole path
+  h=$(curl -s -o /dev/null -w '%{http_code}' -m 20 --resolve "$dom:443:127.0.0.1" -H 'Accept: application/openapi+json' "https://$dom/" 2>/dev/null); h=${h:-000}
+  if [ "$h" -ge 200 ] 2>/dev/null && [ "$h" -lt 500 ]; then [ "$ST_OK" = true ] || log "stable: https://$dom is live"; ST_OK=true; ST_ERR=''; return 0; fi
+  ST_OK=false; ST_ERR="https://$dom not ready (HTTP $h) - open TCP 80 and 443 (ingress 0.0.0.0/0) in the Oracle VCN security list"
+  return 1
+}
+stable_json() { jq -nc --argjson ok "$ST_OK" --arg d "$ST_DOM" --arg e "$ST_ERR" '{stable_ok:$ok,stable_url:(if $d=="" then "" else "https://"+$d end),stable_err:$e}'; }
 
 beat() {
   local mem disk dbb lb os cpu u specs cmds le
@@ -171,9 +230,9 @@ beat() {
     --argjson dt "$(awk -v x="${dt:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" --argjson df "$(awk -v x="${df:-0}" 'BEGIN{printf "%.1f",x/1073741824}')" \
     --argjson dbmb "$(awk -v x="$dbb" 'BEGIN{printf "%.1f",x/1048576}')" --arg boot "$(uptime -s | tr ' ' 'T')" --argjson port "${APIPORT:-3000}" \
     --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson tun "$TUN_OK" --argjson rv "$RUNNER_VER" --argjson heals "$HEALS" --arg lh "$LAST_HEAL" --arg le "$le" \
-    --argjson tr "$TUN_RESTARTS" --arg mc "$MY_CODE" --arg st "$STARTED" --arg lb "${lb:-}" --argjson ka "$KA_ON" --argjson kar "$KA_RUNS" --arg lv "$LAST_VERIFY" \
-    '{host:$host,os:$os,cpu:$cpu,cores:$cores,ram_gb:$ram,ram_free_gb:$ramf,disk_total_gb:$dt,disk_free_gb:$df,db_mb:$dbmb,boot:$boot,api:$api,api_port:$port,pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,runner:$rv,heals:$heals,last_heal:$lh,last_err:$le,tunnel_restarts:$tr,my_code:$mc,runner_started:$st,last_backup:$lb,keepalive:$ka,keepalive_runs:$kar,last_verify:$lv,platform:"linux"}')
-  u=''; [ "$TUN_OK" = true ] && u="$URL"
+    --argjson tr "$TUN_RESTARTS" --arg mc "$MY_CODE" --arg st "$STARTED" --arg lb "${lb:-}" --argjson ka "$KA_ON" --argjson kar "$KA_RUNS" --arg lv "$LAST_VERIFY" --argjson sok "$ST_OK" --arg surl "${ST_DOM:+https://$ST_DOM}" --arg serr "$ST_ERR" \
+    '{host:$host,os:$os,cpu:$cpu,cores:$cores,ram_gb:$ram,ram_free_gb:$ramf,disk_total_gb:$dt,disk_free_gb:$df,db_mb:$dbmb,boot:$boot,api:$api,api_port:$port,pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,runner:$rv,heals:$heals,last_heal:$lh,last_err:$le,tunnel_restarts:$tr,my_code:$mc,runner_started:$st,last_backup:$lb,keepalive:$ka,keepalive_runs:$kar,last_verify:$lv,platform:"linux",stable_ok:$sok,stable_url:$surl,stable_err:$serr}')
+  u=''; [ "$TUN_OK" = true ] && u="$URL"; [ "$ST_OK" = true ] && u="https://$ST_DOM"
   echo "$u" > "$ROOT/current-url.txt"
   main_rpc erp_server_beat "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" --arg url "$u" --argjson specs "$specs" '{_code:$code,_secret:$sec,_url:$url,_specs:$specs}')" | grep -q '"ok"' || { LAST_ERR='heartbeat failed'; log 'error: heartbeat failed'; }
   LAST_BEAT=$(now)
@@ -207,6 +266,8 @@ while true; do
     fi
     if [ "$TUN_OK" = true ] && [ $(( $(now) - LAST_TUN_RESTART )) -gt 1800 ]; then TUN_RESTARTS=0; fi
   fi
+  # 3a) permanent link: every 5 min while not live, every 15 min once live
+  if [ "$PG_OK" = true ] && [ $(( $(now) - LAST_ST )) -ge $([ "$ST_OK" = true ] && echo 900 || echo 300) ]; then stable_check >/dev/null 2>&1; fi
   # 3b) configuration integrity (at start and every hour)
   if [ "$PG_OK" = true ] && [ $(( $(now) - LAST_CFG )) -ge 3600 ]; then LAST_CFG=$(now); fix_config >/dev/null; fi
   # 4) heartbeat + remote commands (every minute)
