@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.23-EQ';
+const BUILD='2026.12.23-ER';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -17747,6 +17747,100 @@ function mkfLocalParse(text){const raw=String(text);const n=navNorm(raw);
 try{const _alEQ=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files.length)){const a=mkfLocalParse(text);if(a){const say=t=>aiView({k:'a',text:t});const r=await aiExec({id:'L'+Date.now(),name:'create_from_source',args:a});
    if(r.cancelled)say('تم الإلغاء.');else if(r.error)say('⚠️ '+r.error);else if(!r.chain)say('ℹ️ '+(r.message||'لا توجد سندات مطابقة'));else{const L=[`✅ **${r.chain}** — اكتمل ${r.completed} من ${r.sources}`+(r.failed?` • تعذّر ${r.failed}`:'')];(r.results||[]).slice(0,30).forEach(x=>L.push(`• ${x.source_type} ${x.source}: `+(x.created||[]).map(c=>`${c.type} **${c.no}**${c.status?' ('+c.status+')':''}${c.warning?' ⚠️ '+c.warning:''}`).join(' ← ')+(x.error?` ⚠️ ${x.error}`:'')));if(r.message)L.push(r.message);say(L.join('\n'));}
    try{aiRenderMsgs();}catch(e){}return;}}}catch(e){console.warn('mkfLocal',e);}return _alEQ.apply(this,arguments);};}catch(e){}
+
+
+/* ===== ER: AI — distribute a warehouse's stock across branches (equally / by sales share) + owner-only trial sell-out with full undo ===== */
+function dsMainBranch(bs){return bs.find(b=>/رئيس|main|مركزي/i.test(b.name||''))||bs.find(b=>b._id==srDefBranch(bs))||bs[0];}
+function dsSplit(Q,W){const tot=W.reduce((s,w)=>s+w,0);if(!(tot>0)||!(Q>0))return W.map(()=>0);const intQ=Math.abs(Q-Math.round(Q))<1e-9;
+ if(!intQ)return W.map(w=>Math.floor(Q*w/tot*1000)/1000);const raw=W.map(w=>Q*w/tot),fl=raw.map(Math.floor);let left=Math.round(Q-fl.reduce((s,x)=>s+x,0));
+ raw.map((r,i)=>[r-fl[i],i]).sort((a,b)=>b[0]-a[0]).forEach(([f,i])=>{if(left>0&&W[i]>0){fl[i]++;left--;}});return fl;}
+async function dsPrepare(a){const bs=(await dbList('branch')).filter(b=>b.active!==false);if(bs.length<2)return {error:'يلزم فرعان على الأقل'};
+ const from=a.from_branch?aiFind(bs,a.from_branch,['name','code']):dsMainBranch(bs);if(!from)return {error:'لم يُعثر على المستودع «'+a.from_branch+'»'};
+ let dest=bs.filter(b=>b._id!=from._id&&(b.btype!='van'||a.include_vans)&&b.web!==true);if(a.to_branches&&a.to_branches.length){const L=[];for(const n of a.to_branches){const b=aiFind(bs,n,['name','code']);if(!b)return {error:'لم يُعثر على الفرع «'+n+'»'};if(b._id!=from._id)L.push(b);}dest=L;}
+ if(a.exclude&&a.exclude.length){const ex=a.exclude.map(n=>(aiFind(bs,n,['name','code'])||{})._id);dest=dest.filter(b=>!ex.includes(b._id));}if(!dest.length)return {error:'لا توجد فروع مستلمة'};
+ let W=dest.map(()=>1),shares=null;const mode=a.mode=='sales'?'sales':'equal';
+ if(mode=='sales'){const days=a.days==null?90:+a.days;const since=days>0?today()-days:-1e9;const inv=await dbList('invoice');const S={};
+  inv.forEach(d=>{if(aidStatusOf(d)=='void'||(+d.date||0)<since)return;const sg=(d.type=='SALE'||d.type=='POS')?1:(d.type=='SRETURN'||d.type=='POSRETURN')?-1:0;if(!sg)return;S[d.branchId||'']=(S[d.branchId||'']||0)+sg*(+d.total||0);});
+  W=dest.map(b=>Math.max(0,S[b._id]||0));if(!W.some(w=>w>0)){W=dest.map(()=>1);shares='لا توجد مبيعات في الفترة — وُزّع بالتساوي';}}
+ const pct=Math.min(100,Math.max(1,a.percent==null?100:+a.percent));const cx=await aqCtx();const SM=await aqStockMap();
+ let P=cx.prods.filter(p=>p.active!==false&&p.track!==false&&p.kind!='service');if(a.category){const q=navNorm(a.category);P=P.filter(p=>navNorm(p.category).includes(q));}
+ const per=dest.map(b=>({b,items:[]}));let units=0,nprod=0;
+ P.forEach(p=>{let q=aqQty(p,SM,from._id);if(!(q>0))return;q=q*pct/100;if(Math.abs(q-Math.round(q))<1e-9||!p.decimal)q=Math.floor(q+1e-9);if(!(q>0))return;const parts=dsSplit(q,W);let any=false;
+  parts.forEach((x,i)=>{if(x>0){per[i].items.push({productId:p._id,name:p.name,sku:p.sku||'',qty:x,received:x,cost:+p.cost||0,taxPct:0,srcStock:null});units+=x;any=true;}});if(any)nprod++;});
+ const totW=W.reduce((s,w)=>s+w,0);return {from,mode,shares,per:per.filter(x=>x.items.length),plan:per.map((x,i)=>({branch:x.b.name,share:r2(W[i]/totW*100),lines:x.items.length,units:r2(x.items.reduce((s,y)=>s+y.qty,0))})),units:r2(units),nprod,pct};}
+async function dsRun(a,P0){const back=ST.page;const pr=P0||await dsPrepare(a);if(pr.error)return pr;if(!pr.per.length)return {done:0,message:'لا يوجد رصيد في '+pr.from.name};const res=[];let last='';const ot=toast;toast=x=>{last=String(x);try{ot(x);}catch(e){}};
+ try{let i=0;for(const x of pr.per){i++;AI.stage=`🚚 تحويل ${i}/${pr.per.length} — ${pr.from.name} ← ${x.b.name}`;try{aiRenderMsgs();}catch(e){}last='';
+  try{await trOpen('');for(let w=0;w<25&&!$('#tr_from');w++)await aiSleep(150);$('#tr_from').value=pr.from._id;$('#tr_to').value=x.b._id;if($('#tr_note')){$('#tr_note').value='توزيع رصيد '+pr.from.name+' ('+(pr.mode=='sales'?'حسب نسبة المبيعات':'بالتساوي')+') — عبر المساعد الذكي';if(window._trInv)window._trInv.note=$('#tr_note').value;}
+   TR.items=x.items.map(y=>Object.assign({},y));await trSave();await aiSleep(150);const nid=TR.id;if(!nid){res.push({branch:x.b.name,ok:false,why:last||'تعذر الحفظ'});continue;}
+   let st='draft';if(a.confirm!==false){const pl=aidPlan({__t:'TRANSFER',status:'draft'},'confirm');if(pl.steps){const r=await aidRunOne({__t:'TRANSFER',_id:nid},pl);st=r.ok?'confirmed':'draft';if(!r.ok)last=r.why;}}
+   const d=(await dbList('invoice')).find(z=>z._id==nid)||{};res.push({branch:x.b.name,ok:true,no:d.no,status:AID_ST[d.status||st],lines:x.items.length,units:r2(x.items.reduce((s,y)=>s+y.qty,0)),...(st!='confirmed'&&a.confirm!==false?{warning:'لم يُؤكَّد: '+last}:{})});}
+  catch(e){res.push({branch:x.b.name,ok:false,why:e.message});}}}finally{toast=ot;AI.stage='';try{aidGoBack(back);}catch(e){}}
+ return {from:pr.from.name,mode:pr.mode=='sales'?'حسب نسبة المبيعات':'بالتساوي',note:pr.shares||undefined,transfers:res,done:res.filter(r=>r.ok).length,failed:res.filter(r=>!r.ok).length};}
+
+/* ---- owner-only TRIAL sell-out: every record is tagged demo + batch, numbered DEMO-…, excluded from e-invoicing, and fully reversible ---- */
+async function demoBatches(){return (await kvGet('demobatches',[]))||[];}
+async function demoPrepare(a){if(ST.role!='owner')return {error:'البيع التجريبي للمالك فقط'};const bs=await dbList('branch');const br=a.branch?aiFind(bs,a.branch,['name','code']):null;if(!br)return {error:'حدد الفرع'+(a.branch?' — لم يُعثر على «'+a.branch+'»':'')};
+ const N=Math.min(1000,Math.max(1,+a.customers||200));const cx=await aqCtx();const SM=await aqStockMap();const P=cx.prods.filter(p=>p.active!==false&&p.track!==false&&p.kind!='service').map(p=>({p,q:Math.floor(aqQty(p,SM,br._id)+1e-9)})).filter(x=>x.q>0);
+ const units=P.reduce((s,x)=>s+x.q,0),value=P.reduce((s,x)=>s+x.q*(+x.p.price||0),0);let ex=[];if(a.include_existing!==false){ex=(await dbList('party')).filter(c=>c.type=='CUSTOMER'&&c.active!==false&&!c.demo).slice(0,N);}
+ return {br,N,P,units,value,ex};}
+async function demoRun(a,P0){const pr=P0||await demoPrepare(a);if(pr.error)return pr;if(!pr.P.length)return {error:'لا يوجد رصيد في فرع '+pr.br.name};
+ const B='D'+Date.now().toString(36).toUpperCase();const by=ST.user.name||ST.user.username;const now=Date.now();
+ // customers: existing first, then fake ones with obviously test numbers (05990xxxxx)
+ const custs=pr.ex.map(c=>({_id:c._id,name:c.name,mobile:c.mobile||c.phone||'',existing:true}));const newC=[];
+ for(let i=custs.length;i<pr.N;i++){const id='demo_'+B+'_c'+i;const mob='05990'+String(10000+Math.floor(Math.random()*89999)).slice(-5);const c={name:'عميل تجريبي '+String(i+1).padStart(3,'0'),type:'CUSTOMER',ptype:'عميل نقاط بيع',posCust:true,mobile:mob,phone:mob,payStatus:'كاش',openBal:0,balance:0,active:true,demo:true,demoBatch:B,createdAt:now,createdBy:by};newC.push({id,data:c});custs.push({_id:id,name:c.name,mobile:mob});}
+ AI.stage='👥 إنشاء '+newC.length+' عميل تجريبي';try{aiRenderMsgs();}catch(e){}for(let i=0;i<newC.length;i+=100)await dbPutMany('party',newC.slice(i,i+100));
+ // spread every unit of stock across the customers
+ const carts=custs.map(()=>[]);let k=Math.floor(Math.random()*custs.length);pr.P.forEach(({p,q})=>{const parts=Math.min(q,custs.length);const base=Math.floor(q/parts);let rem=q-base*parts;for(let j=0;j<parts;j++){const qty=base+(rem>0?1:0);if(rem>0)rem--;carts[k%custs.length].push({productId:p._id,name:p.name,sku:p.sku||'',qty,price:+p.price||0,cost:+p.cost||0,taxable:p.taxable!==false});k++;}});
+ const invs=[];let seq=0,total=0;carts.forEach((items,i)=>{if(!items.length)return;seq++;const c=custs[i];const sub=items.reduce((s,x)=>s+x.qty*x.price,0);const tax=+(items.filter(x=>x.taxable).reduce((s,x)=>s+x.qty*x.price,0)*(ST.tax/100)).toFixed(2);const tot=+(sub+tax).toFixed(2);total+=tot;
+  invs.push({id:'demo_'+B+'_i'+seq,data:{no:'DEMO-'+B+'-'+String(seq).padStart(4,'0'),type:'POS',status:'confirmed',date:a.date?dnum(a.date):today(),branchId:pr.br._id,party:c._id,partyName:c.name,partyMobile:c.mobile,items,subtotal:+sub.toFixed(2),discount:0,tax,total:tot,paid:tot,method:'CASH',payments:[{method:'CASH',amount:tot}],cashier:by,createdBy:by,createdAt:now,demo:true,demoBatch:B,note:'بيع تجريبي — '+B}});});
+ AI.stage='🧾 إنشاء '+invs.length+' فاتورة تجريبية';try{aiRenderMsgs();}catch(e){}for(let i=0;i<invs.length;i+=100)await dbPutMany('invoice',invs.slice(i,i+100));
+ // keep the product-level stock figure in step (reversed exactly on undo)
+ const dq={};pr.P.forEach(({p,q})=>dq[p._id]=q);const prods=await dbList('product');const prows=[];prods.forEach(p=>{if(dq[p._id]){prows.push({id:p._id,data:Object.assign(stripMeta(p),{stock:(+p.stock||0)-dq[p._id]})});}});for(let i=0;i<prows.length;i+=100)await dbPutMany('product',prows.slice(i,i+100));
+ const L=await demoBatches();L.push({id:B,branch:pr.br.name,branchId:pr.br._id,customers:newC.length,existing:pr.ex.length,invoices:invs.length,total:r2(total),units:pr.units,stock:dq,inv:invs.map(x=>x.id),cust:newC.map(x=>x.id),at:now,by,undone:false});await kvSet('demobatches',L);try{audLog&&audLog('demo_sell',{info:B+' '+pr.br.name+' '+invs.length});}catch(e){}AI.stage='';
+ return {batch:B,branch:pr.br.name,invoices:invs.length,new_customers:newC.length,existing_customers:pr.ex.length,units:pr.units,total:r2(total),note:'كل السجلات موسومة «تجريبي» بالرقم '+B+' وأرقامها DEMO-… ولا تدخل الفوترة الإلكترونية. للتراجع: «ألغِ البيع التجريبي '+B+'»'};}
+async function demoUndo(a){if(ST.role!='owner')return {error:'للمالك فقط'};const L=await demoBatches();const open=L.filter(b=>!b.undone);if(!open.length)return {error:'لا توجد عمليات بيع تجريبي قائمة'};
+ const targets=a.batch?open.filter(b=>b.id.toLowerCase()==String(a.batch).toLowerCase()):(a.all?open:[open[open.length-1]]);if(!targets.length)return {error:'لم يُعثر على العملية '+a.batch};const out=[];
+ for(const b of targets){AI.stage='↩️ التراجع عن '+b.id;try{aiRenderMsgs();}catch(e){}
+  const inv=(await dbList('invoice')).filter(x=>x.demoBatch==b.id);let nI=0;for(const d of inv){try{await dbDel('invoice',d._id);nI++;}catch(e){}}
+  // any document that was built from a demo record (e.g. a POS return) is removed too
+  const kids=(await dbList('invoice')).filter(x=>x.source&&inv.some(d=>d._id==x.source));for(const d of kids){try{await dbDel('invoice',d._id);}catch(e){}}
+  const prods=await dbList('product');const rows=[];prods.forEach(p=>{const q=(b.stock||{})[p._id];if(q)rows.push({id:p._id,data:Object.assign(stripMeta(p),{stock:(+p.stock||0)+q})});});for(let i=0;i<rows.length;i+=100)await dbPutMany('product',rows.slice(i,i+100));
+  const cs=(await dbList('party')).filter(x=>x.demoBatch==b.id);let nC=0;for(const c of cs){try{await dbDel('party',c._id);nC++;}catch(e){}}
+  b.undone=true;b.undoneAt=Date.now();b.undoneBy=ST.user.name||ST.user.username;out.push({batch:b.id,invoices_removed:nI,returns_removed:kids.length,customers_removed:nC,stock_restored_items:rows.length});}
+ await kvSet('demobatches',L);try{audLog&&audLog('demo_undo',{info:targets.map(b=>b.id).join(',')});}catch(e){}AI.stage='';return {undone:out};}
+try{const _ziER=zatcaIssue;zatcaIssue=async function(inv){if(inv&&inv.demo)throw new Error('فاتورة تجريبية — لا تُصدر إلكترونيًا');return _ziER.apply(this,arguments);};}catch(e){}
+
+try{Object.assign(AI_TOOLS,{
+ distribute_stock:{l:'توزيع رصيد مستودع على الفروع',w:true,d:'يحوّل رصيد مستودع (افتراضيًا المستودع الرئيسي) إلى الفروع الأخرى بسندات تحويل (سند لكل فرع) مع تأكيدها. mode: equal (بالتساوي) | sales (حسب نسبة مبيعات كل فرع من إجمالي مبيعات الشركة خلال days يومًا، افتراضي 90). percent: نسبة الرصيد المحوَّل (افتراضي 100). to_branches/exclude لتحديد الفروع. category لتصنيف معين.',
+  s:S_({mode:{type:'string',enum:['equal','sales']},from_branch:str('المستودع المصدر'),include_vans:bool('تضمين مستودعات سيارات المناديب'),to_branches:arr({type:'string'},''),exclude:arr({type:'string'},''),percent:num(''),days:num(''),category:str(''),confirm:bool('تأكيد التحويلات (افتراضي نعم)')}),
+  p:()=>canDoc('create','TRANSFER')?true:'لا تملك صلاحية إنشاء سندات التحويل',
+  pre:async a=>{const pr=await dsPrepare(a);AID_PRE.set(a,{prep:pr});if(pr.error)return '⚠️ '+pr.error;return `تحويل ${pr.pct<100?pr.pct+'% من ':''}رصيد «${pr.from.name}» (${pr.nprod} صنف، ${pr.units} وحدة) ${pr.mode=='sales'?'حسب نسبة المبيعات':'بالتساوي'}${pr.shares?' — '+pr.shares:''}:\n`+pr.plan.map(x=>`• ${x.branch}: ${x.share}% — ${x.units} وحدة (${x.lines} صنف)`).join('\n')+(a.confirm!==false?'\nمع تأكيد سندات التحويل':'');},
+  sum:a=>(AID_PRE.get(a)||{}).s||'توزيع الرصيد',f:async a=>{const P0=(AID_PRE.get(a)||{}).prep;if(P0&&P0.error)return {error:P0.error};return dsRun(a,P0);}},
+ demo_sell_out:{l:'بيع تجريبي لرصيد فرع (للمالك)',w:true,d:'للمالك فقط وبصفة تجريبية: يبيع كامل رصيد فرع عبر فواتير نقاط بيع لعدد customers من العملاء (افتراضي 200) مع إنشاء عملاء نقاط بيع تجريبيين بأرقام وهمية تبدأ بـ 05990، ويشمل العملاء الحاليين إن include_existing. كل السجلات موسومة تجريبي ويمكن التراجع عنها كاملة بـ demo_undo.',
+  s:S_({branch:str('الفرع'),customers:num('عدد العملاء'),include_existing:bool('تضمين العملاء الحاليين'),date:str('')},['branch']),vis:()=>ST.role=='owner',p:()=>ST.role=='owner'?true:'هذا الإجراء للمالك فقط',
+  pre:async a=>{const pr=await demoPrepare(a);AID_PRE.set(a,{prep:pr});if(pr.error)return '⚠️ '+pr.error;return `🧪 بيع تجريبي لكامل رصيد فرع «${pr.br.name}»: ${pr.P.length} صنف، ${pr.units} وحدة، بقيمة تقريبية ${m(r2(pr.value))} قبل الضريبة\nعلى ${pr.N} عميل (${Math.min(pr.ex.length,pr.N)} حالي + ${Math.max(0,pr.N-pr.ex.length)} تجريبي جديد)\nستُوسم كل السجلات «تجريبي» ويمكن التراجع عنها كاملة لاحقًا`;},
+  sum:a=>(AID_PRE.get(a)||{}).s||'بيع تجريبي',f:async a=>{const P0=(AID_PRE.get(a)||{}).prep;if(P0&&P0.error)return {error:P0.error};return demoRun(a,P0);}},
+ demo_undo:{l:'التراجع عن البيع التجريبي',w:true,d:'يحذف كل فواتير وعملاء عملية بيع تجريبي (آخر عملية أو batch محدد أو all) ويعيد الرصيد كما كان. للمالك فقط. action list لعرض العمليات.',s:S_({batch:str('رقم العملية'),all:bool('كل العمليات'),list:bool('عرض العمليات فقط')}),vis:()=>ST.role=='owner',p:()=>ST.role=='owner'?true:'للمالك فقط',
+  sum:a=>a.list?'عرض عمليات البيع التجريبي':'التراجع عن '+(a.all?'كل عمليات البيع التجريبي':a.batch?'العملية '+a.batch:'آخر عملية بيع تجريبي')+' — حذف فواتيرها وعملائها التجريبيين وإعادة الرصيد',
+  f:async a=>{if(a.list){const L=await demoBatches();return {batches:L.map(b=>({batch:b.id,branch:b.branch,invoices:b.invoices,total:b.total,at:new Date(b.at).toLocaleString('ar-SA-u-ca-gregory'),undone:b.undone}))};}return demoUndo(a);}}
+});}catch(e){console.warn('ER tools',e);}
+try{const _sysER=aiSystem;aiSystem=function(){return _sysER.apply(this,arguments)+`
+- «حوّل/وزّع رصيد المستودع الرئيسي على الفروع بالتساوي أو حسب نسبة المبيعات» → distribute_stock.
+- «بيع رصيد فرع … إلى N عميل وهمي» (تجريبي للمالك فقط) → demo_sell_out، و«ألغِ/تراجع عن البيع التجريبي» → demo_undo.`;};}catch(e){}
+// built-in assistant phrases
+function erLocalParse(text){const raw=String(text),n=navNorm(raw);
+ if(/(الغ|الغي|الغاء|تراجع|استرجع|احذف)\S*\s*(عن\s*)?(ال)?(بيع|عمليه|عمليات)\s*(ال)?تجريبي/.test(n)){const b=(raw.match(/\bD[A-Z0-9]{5,}\b/)||[])[0];return {tool:'demo_undo',args:Object.assign({},b?{batch:b}:{},/(كل|جميع)/.test(n)?{all:true}:{})};}
+ if(/(عمليات|سجل)\s*(ال)?بيع\s*(ال)?تجريبي/.test(n))return {tool:'demo_undo',args:{list:true}};
+ if(/بيع|بع/.test(n)&&/رصيد/.test(n)&&/(وهمي|تجريبي|وهميين|افتراضي)/.test(n)){const bm=raw.match(/فرع\s+([^\s،,.؟?0-9]+(?:\s+[^\s،,.؟?0-9]+)?)/);const nm=(n.match(/(\d+)\s*(عميل|زبون)/)||[])[1];let br=bm?bm[1].replace(/\s+(الى|إلى|ل|على)$/,'').replace(/\s+(الى|إلى).*$/,''):'';return {tool:'demo_sell_out',args:{branch:br,customers:nm?+nm:200,include_existing:!/بدون\s*(ال)?عملاء\s*(ال)?حاليين/.test(n)}};}
+ if(/(حول|تحويل|وزع|توزيع|انقل|نقل)/.test(n)&&/رصيد/.test(n)&&/(فروع|الفروع)/.test(n)){const mode=/(نسبه|حسب)\s*(\S+\s*)?(مبيعات|المبيعات)|مبيعات/.test(n)?'sales':'equal';const fm=raw.match(/(?:رصيد|من)\s+(?:ال)?(مستودع|فرع)\s+([^\s،,.؟?]+(?:\s+(?!على|الى|إلى|علي)[^\s،,.؟?]+)?)/);const a={mode};if(fm&&!/الرئيسي|رئيسي/.test(fm[2]))a.from_branch=fm[2];const pm=(n.match(/(\d+)\s*(%|٪|بالمئه|في المئه)/)||[])[1];if(pm)a.percent=+pm;return {tool:'distribute_stock',args:a};}
+ return null;}
+try{const _alER=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files.length)){const q=erLocalParse(text);if(q){const say=t=>aiView({k:'a',text:t});const r=await aiExec({id:'L'+Date.now(),name:q.tool,args:q.args});
+  if(r.cancelled)say('تم الإلغاء.');else if(r.error)say('⚠️ '+r.error);
+  else if(q.tool=='distribute_stock')say(r.message?'ℹ️ '+r.message:[`✅ توزيع رصيد «${r.from}» ${r.mode}: ${r.done} سند تحويل`+(r.failed?` • تعذّر ${r.failed}`:''),...(r.note?['ℹ️ '+r.note]:[]),...(r.transfers||[]).map(t=>t.ok?`• ${t.branch}: **${t.no}** (${t.status}) — ${t.units} وحدة / ${t.lines} صنف${t.warning?' ⚠️ '+t.warning:''}`:`• ${t.branch}: ⚠️ ${t.why}`)].join('\n'));
+  else if(q.tool=='demo_sell_out')say(`🧪 تم البيع التجريبي **${r.batch}** لفرع ${r.branch}: ${r.invoices} فاتورة، ${r.units} وحدة، بإجمالي ${m(r.total)}\n• عملاء جدد تجريبيون: ${r.new_customers} • عملاء حاليون: ${r.existing_customers}\n${r.note}`);
+  else if(r.batches)say(r.batches.length?r.batches.map(b=>`• ${b.batch} — ${b.branch} — ${b.invoices} فاتورة — ${m(b.total)} — ${b.at}${b.undone?' (تم التراجع)':''}`).join('\n'):'لا توجد عمليات بيع تجريبي');
+  else say('↩️ تم التراجع:\n'+(r.undone||[]).map(u=>`• ${u.batch}: حُذفت ${u.invoices_removed} فاتورة و${u.customers_removed} عميل تجريبي${u.returns_removed?' و'+u.returns_removed+' مرتجع':''}، وأُعيد رصيد ${u.stock_restored_items} صنف`).join('\n'));
+  try{aiRenderMsgs();}catch(e){}return;}}}catch(e){console.warn('erLocal',e);}return _alER.apply(this,arguments);};}catch(e){}
 
 </script>
 </body>
