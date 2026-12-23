@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.22-EO';
+const BUILD='2026.12.23-EQ';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -17372,7 +17372,7 @@ function aidLabel(t){return AID_VOU[t]||(t=='POS'?'فاتورة نقطة بيع'
 function aidAllTypes(){return [...new Set([...Object.keys(DOC_SECTION),'POS','MFG','RECEIPT','PAYMENT'])].filter(aidTypeOk);}
 function aidResolveTypes(arr){const all=aidAllTypes();if(!arr||!arr.length||arr.some(x=>/^(all|الكل|كل)$/i.test(String(x).trim())))return {types:all};const out=[],bad=[];
  for(const x0 of arr){const x=String(x0||'').trim();if(!x)continue;const up=x.toUpperCase();if(all.includes(up)){out.push(up);continue;}const q=navNorm(x).replace(/^(ال)?(سندات|سند|فواتير|فاتوره)\s*/,'');
-  const SY={طلبات:'طلب',فواتير:'فاتوره',سندات:'سند',مردودات:'مرتجع',مرتجعات:'مرتجع',مردود:'مرتجع',عروض:'عرض',تحويلات:'تحويل',اوامر:'امر',طلبيات:'طلب',تسويات:'تسويه',مشتريات:'شراء',مشتري:'شراء',المشتريات:'شراء',مبيعات:'بيع',مبيع:'بيع',شري:'شراء',نقاط:'نقطه',اسعار:'سعر'};
+  const SY={يوميات:'يوميه',طلبات:'طلب',فواتير:'فاتوره',سندات:'سند',مردودات:'مرتجع',مرتجعات:'مرتجع',مردود:'مرتجع',عروض:'عرض',تحويلات:'تحويل',اوامر:'امر',طلبيات:'طلب',تسويات:'تسويه',مشتريات:'شراء',مشتري:'شراء',المشتريات:'شراء',مبيعات:'بيع',مبيع:'بيع',شري:'شراء',نقاط:'نقطه',اسعار:'سعر'};
   const tok=v=>navNorm(v).replace(/[()]/g,' ').split(' ').map(w=>{w=w.replace(/^(و|ب|لل)?ال(?=..)/,'');return SY[w]||w;}).filter(w=>w&&!['سند','فاتوره','من','في','على','بين'].includes(w));
   const qt=tok(x);let best=0,hit=[];all.forEach(t=>{const lt=tok(aidLabel(t));if(!lt.length||!qt.length)return;const mt=lt.filter(w=>qt.some(z=>z==w||(w.length>3&&z.startsWith(w))||(z.length>3&&w.startsWith(z))));if(mt.length<lt.length)return;const sc=mt.length*10-(lt.length-mt.length);if(sc>best){best=sc;hit=[t];}else if(sc==best)hit.push(t);});
   if(!hit.length&&qt.length)all.forEach(t=>{const lt=tok(aidLabel(t));if(qt.every(w=>lt.some(z=>z==w||(w.length>3&&z.startsWith(w))||(z.length>3&&w.startsWith(z)))))hit.push(t);});
@@ -17539,19 +17539,20 @@ async function totpOk(secret,code){code=String(code||'').replace(/\D/g,'');if(co
 function tfaNeeded(){const T=ctlCfg().tfa||{};if(!T.on||ST.isSuper||!ST.user)return false;const R=T.roles||['owner','manager'];return R.includes('all')||R.includes(ST.role);}
 function tfaKey(){return 'tfa_trust_'+((ST.company&&ST.company.id)||'')+'_'+(ST.user&&ST.user.username);}
 function tfaPassed(){try{if(sessionStorage.getItem('tfa_ok_'+ST.token))return true;const t=+localStorage.getItem(tfaKey())||0;return t>Date.now();}catch(e){return false;}}
-async function tfaGate(){if(!tfaNeeded()||tfaPassed()||$('#tfa_ov'))return;let S={};try{S=(await kvGet('tfa_sec',{}))||{};}catch(e){}const u=ST.user.username;const sec=S[u];const T=ctlCfg().tfa||{};
- let enroll=null;if(!sec){const r=new Uint8Array(20);crypto.getRandomValues(r);enroll=b32enc(r);}
- const uri=enroll?`otpauth://totp/${encodeURIComponent('Sho3eb:'+(ST.company&&ST.company.name||'')+' - '+u)}?secret=${enroll}&issuer=Sho3eb%20ERP&digits=6&period=30`:'';
+async function tfaGate(){if(!tfaNeeded()||$('#tfa_ov'))return;try{if(sessionStorage.getItem('tfa_ok_'+ST.token))return;}catch(e){}
+ let st=null;try{st=await rpc('erp_2fa_status',{_token:ST.token});}catch(e){return;}if(st&&st.on){try{sessionStorage.setItem('tfa_ok_'+ST.token,'1');}catch(e){}return;}
+ let b=null;try{b=await rpc('erp_2fa_begin',{_token:ST.token});}catch(e){if(/ALREADY_ON|مفعّل/.test(e.message||''))return;toast('⚠️ '+(e.message||e));return;}const sec=b&&b.secret;if(!sec)return;const u=ST.user.username;
+ const uri=`otpauth://totp/${encodeURIComponent('Sho3eb:'+(ST.company&&ST.company.name||'')+' - '+u)}?secret=${sec}&issuer=Sho3eb%20ERP&digits=6&period=30`;
  const d=document.createElement('div');d.id='tfa_ov';d.style.cssText='position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.92);display:flex;align-items:center;justify-content:center;padding:16px;direction:rtl';
- d.innerHTML=`<div class="card" style="max-width:430px;width:100%;text-align:center"><h3 style="margin-top:0">🔐 التحقق الثنائي</h3>${enroll?`<p style="font-size:13px">لحماية حسابك فعّلت المنشأة التحقق الثنائي. امسح الرمز بتطبيق <b>Google Authenticator</b> أو <b>Microsoft Authenticator</b> ثم اكتب الرمز المكوّن من 6 أرقام.</p><div style="background:#fff;display:inline-block;padding:8px;border-radius:8px">${typeof qrSvg=='function'?qrSvg(uri,190):''}</div><div class="muted" style="font-size:11px;margin:6px 0;direction:ltr;word-break:break-all">${enroll.replace(/(.{4})/g,'$1 ')}</div>`:`<p style="font-size:13px">اكتب الرمز المكوّن من 6 أرقام الظاهر في تطبيق المصادقة على جوالك.</p>`}
+ d.innerHTML=`<div class="card" style="max-width:430px;width:100%;text-align:center"><h3 style="margin-top:0">🔐 تفعيل التحقق الثنائي</h3><p style="font-size:13px">فعّلت المنشأة التحقق الثنائي لحسابك. امسح الرمز بتطبيق <b>Google Authenticator</b> أو <b>Microsoft Authenticator</b> ثم اكتب الرمز المكوّن من 6 أرقام. بعد التفعيل سيُطلب الرمز عند كل تسجيل دخول.</p><div style="background:#fff;display:inline-block;padding:8px;border-radius:8px">${typeof qrSvg=='function'?qrSvg(uri,190):''}</div><div class="muted" style="font-size:11px;margin:6px 0;direction:ltr;word-break:break-all">${sec.replace(/(.{4})/g,'$1 ')}</div>
   <input id="tfa_code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" style="font-size:26px;letter-spacing:8px;text-align:center;direction:ltr">
-  <label style="display:flex;gap:6px;align-items:center;justify-content:center;font-size:12px;margin-top:8px"><input type="checkbox" id="tfa_trust" style="width:auto"> تذكّر هذا الجهاز ${+T.trustDays||30} يومًا</label>
-  <div id="tfa_msg" class="low" style="min-height:18px;font-size:13px"></div><div class="bar" style="justify-content:center"><button class="btn g" id="tfa_go">✅ تحقق</button><button class="btn o" onclick="logout()">🚪 خروج</button></div></div>`;
- document.body.appendChild(d);const inp=$('#tfa_code');setTimeout(()=>inp.focus(),100);let tries=0;
- const go=async()=>{const code=inp.value;const s=enroll||sec;if(!(await totpOk(s,code))){tries++;$('#tfa_msg').textContent='❌ الرمز غير صحيح'+(tries>=5?' — تأكد من ضبط وقت الجوال تلقائيًا':'');inp.select();try{audLog&&audLog('tfa_fail',{info:u});}catch(e){}if(tries>=8)logout();return;}
-  if(enroll){let S2={};try{S2=(await kvGet('tfa_sec',{}))||{};}catch(e){}S2[u]=enroll;await kvSet('tfa_sec',S2);}
-  try{sessionStorage.setItem('tfa_ok_'+ST.token,'1');if($('#tfa_trust').checked)localStorage.setItem(tfaKey(),String(Date.now()+(+T.trustDays||30)*86400000));}catch(e){}try{audLog&&audLog('tfa_ok',{info:u});}catch(e){}d.remove();toast(enroll?'✅ فُعّل التحقق الثنائي لحسابك':'✅ تم التحقق');};
+  <div id="tfa_msg" class="low" style="min-height:18px;font-size:13px"></div><div class="bar" style="justify-content:center"><button class="btn g" id="tfa_go">✅ تفعيل</button><button class="btn o" onclick="logout()">🚪 خروج</button></div></div>`;
+ document.body.appendChild(d);const inp=$('#tfa_code');setTimeout(()=>inp.focus(),100);let tries=0,busy=false;
+ const go=async()=>{if(busy)return;busy=true;try{await rpc('erp_2fa_enable',{_token:ST.token,_code:inp.value.replace(/\D/g,'')});try{sessionStorage.setItem('tfa_ok_'+ST.token,'1');}catch(e){}try{audLog&&audLog('tfa_on',{info:u});}catch(e){}d.remove();toast('✅ فُعّل التحقق الثنائي لحسابك — سيُطلب الرمز عند كل دخول');}
+  catch(e){tries++;$('#tfa_msg').textContent='❌ '+(e.message||'الرمز غير صحيح')+(tries>=3?' — تأكد من ضبط وقت الجوال تلقائيًا':'');inp.select();if(tries>=8)logout();}finally{busy=false;}};
  $('#tfa_go').onclick=go;inp.addEventListener('keydown',e=>{if(e.key=='Enter')go();});inp.addEventListener('input',()=>{if(inp.value.replace(/\D/g,'').length==6)go();});}
+
+try{const _meEO=mapErr;mapErr=function(msg){const t=String(msg||'');let x=t.match(/PERIOD_LOCKED:?\s*([0-9-]{10})?/);if(x)return '🔒 الفترة المحاسبية مقفلة'+(x[1]?' حتى '+x[1]:'')+' — رفض الخادم الحفظ أو الاعتماد';if(/STOCK_FROZEN/.test(t))return '🧊 الحركات المخزنية مجمّدة للجرد في هذا الفرع — رفض الخادم الحفظ';x=t.match(/APPROVAL_LIMIT:?\s*([0-9.]+)?/);if(x)return '💰 قيمة السند تتجاوز حد اعتمادك'+(x[1]?' ('+m(+x[1])+')':'')+' — يحتاج اعتماد من له حد أعلى';return _meEO.apply(this,arguments);};}catch(e){}
 /* ---- freeze banner ---- */
 function ctlBanner(){let b=$('#ctl_ban');const F=ctlCfg().freeze||{},K=ctlCfg().lock||{};const txt=[];if(F.on)txt.push('🧊 تجميد الحركات المخزنية للجرد'+((F.branches||[]).length?': '+F.branches.map(ctlBrName).join('، '):' — كل الفروع'));
  if(!txt.length){if(b)b.remove();return;}if(!b){b=document.createElement('div');b.id='ctl_ban';b.style.cssText='position:fixed;bottom:10px;left:10px;z-index:9000;background:#0e7490;color:#fff;padding:6px 12px;border-radius:20px;font-size:12px;box-shadow:0 3px 10px rgba(0,0,0,.25);cursor:pointer';b.onclick=()=>{if(ST.role=='owner'||ST.role=='manager'){go('settings');setTimeout(()=>{const c=$('#ctl_card');c&&c.scrollIntoView({behavior:'smooth'});},900);}};document.body.appendChild(b);}b.textContent=txt.join(' • ');}
@@ -17559,7 +17560,7 @@ try{const _saEO=screenApp;screenApp=function(){const r=_saEO.apply(this,argument
 
 /* ---- settings card ---- */
 var CTLV={tab:'lock'};
-async function ctlCard(){const C=await ctlLoad();let users=[];try{users=(await rpc('erp_users_list',{_token:ST.token}))||[];}catch(e){}window._ctlUsers=users;let S={};try{S=(await kvGet('tfa_sec',{}))||{};}catch(e){}window._ctlSec=S;const bs=(await dbList('branch').catch(()=>[]))||[];window._ctlBs=bs;
+async function ctlCard(){const C=await ctlLoad();let users=[];try{users=(await rpc('erp_users_list',{_token:ST.token}))||[];}catch(e){}window._ctlUsers=users;let S={};try{const st=await rpc('erp_2fa_status',{_token:ST.token});const M=(st&&st.users)||{};users.forEach(x=>{if(M[x.id])S[x.username]=x.id;});}catch(e){}window._ctlSec=S;const bs=(await dbList('branch').catch(()=>[]))||[];window._ctlBs=bs;
  const T=C.tfa||{},L=C.limits||{},K=C.lock||{},F=C.freeze||{};const on=x=>x?'<span class="pill" style="background:#dcfce7;color:#166534">مفعّل</span>':'<span class="pill">غير مفعّل</span>';
  const tabs=[['lock','🔒 إقفال الفترات',K.on],['freeze','🧊 تجميد الحركات للجرد',F.on],['limits','💰 حدود الاعتماد',L.on],['tfa','🔐 التحقق الثنائي',T.on]];
  const body={
@@ -17579,22 +17580,22 @@ async function ctlCard(){const C=await ctlLoad();let users=[];try{users=(await r
    <p class="muted" style="font-size:12px">عند تجاوز قيمة السند حد المستخدم يُمنع من اعتماده (حتى عبر المساعد الذكي) ويظهر له أنه يحتاج اعتماد مستخدم له حد أعلى. المالك بلا حد.</p>`,
   tfa:`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ct_on" style="width:auto" ${T.on?'checked':''}> تفعيل التحقق الثنائي عند الدخول</label>
    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px"><b style="font-size:13px">يُطلب من:</b>${[['owner','المالك'],['manager','المديرين'],['all','كل المستخدمين']].map(([k,v])=>`<label style="display:flex;gap:5px;align-items:center;margin:0;font-size:13px"><input type="checkbox" class="ct_r" value="${k}" style="width:auto" ${(T.roles||['owner','manager']).includes(k)?'checked':''}> ${v}</label>`).join('')}</div>
-   <div class="grid3" style="margin-top:6px"><div><label>تذكّر الجهاز الموثوق (أيام)</label><input type="number" id="ct_days" value="${+T.trustDays||30}"></div></div>
-   <table style="margin-top:6px"><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr>${users.map(u=>`<tr><td>${esc(u.name||u.username)}</td><td class="muted">${esc(u.role||'')}</td><td>${S[u.username]?'✅ مسجّل':'<span class="muted">سيُطلب منه التسجيل عند الدخول</span>'}</td><td>${S[u.username]?`<button type="button" class="btn o s" onclick="ctlTfaReset('${esc(u.username)}')">♻️ إعادة تعيين</button>`:''}</td></tr>`).join('')}</table>
-   <p class="muted" style="font-size:12px">يستخدم المستخدم تطبيق Google Authenticator أو Microsoft Authenticator. عند فقد الجوال اضغط «إعادة تعيين» ليسجّل من جديد.</p>`};
+   
+   <table style="margin-top:6px"><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr>${users.map(u=>`<tr><td>${esc(u.name||u.username)}</td><td class="muted">${esc(u.role||'')}</td><td>${S[u.username]?'✅ مسجّل':'<span class="muted">سيُطلب منه التسجيل عند الدخول</span>'}</td><td>${S[u.username]?`${u.role!='owner'?`<button type="button" class="btn o s" onclick="ctlTfaReset('${esc(u.id)}','${esc(u.username)}')">♻️ إعادة تعيين</button>`:''}`:''}</td></tr>`).join('')}</table>
+   <p class="muted" style="font-size:12px">المفتاح السري يُولَّد ويُحفظ في قاعدة بيانات الخادم ولا يُعرض لأي مستخدم آخر، والرمز يُتحقق منه في الخادم عند كل تسجيل دخول. يستخدم المستخدم Google Authenticator أو Microsoft Authenticator. عند فقد الجوال اضغط «إعادة تعيين» ليسجّل من جديد (حساب المالك يعيده المالك بنفسه من 🛡️ الأمان).</p>`};
  return `<div class="card" id="ctl_card" data-stab="docs"><h3 style="margin-top:0">🛡️ الضوابط والرقابة الداخلية</h3><div class="bar" style="gap:4px;flex-wrap:wrap">${tabs.map(([k,l,o])=>`<button type="button" class="btn ${CTLV.tab==k?'':'o'} s" onclick="CTLV.tab='${k}';ctlRedraw()">${l} ${o?'🟢':''}</button>`).join('')}</div><div style="margin-top:10px" id="ctl_body">${body[CTLV.tab]}</div>${CTLV.tab!='freeze'?`<div class="bar" style="margin-top:8px"><button type="button" class="btn g" onclick="ctlSave()">💾 حفظ</button></div>`:''}</div>`;}
 async function ctlRedraw(){const c=$('#ctl_card');if(c)c.outerHTML=await ctlCard();}
 function ctlLastMonth(){const d=new Date();d.setDate(0);$('#ck_until').value=d.toISOString().slice(0,10);}
 async function ctlSave(){if(ST.role!='owner')return toast('الإعدادات للمالك فقط');const C=await ctlLoad();const by=ST.user.name||ST.user.username;
  if(CTLV.tab=='lock'){const on=$('#ck_on').checked,until=$('#ck_until').value;if(on&&!until)return toast('حدد تاريخ الإقفال');const K=C.lock||{};const changed=K.on!=on||K.until!=until;C.lock={on,until,ownerBypass:$('#ck_ob').checked,by,at:Date.now(),hist:(K.hist||[]).concat(changed?[{until:on?until:'',by,at:Date.now()}]:[]).slice(-50)};}
  if(CTLV.tab=='limits'){const U={};document.querySelectorAll('.cl_u').forEach(i=>{if(i.value!=='')U[i.dataset.u]=+i.value;});C.limits={on:$('#cl_on').checked,role:{manager:$('#cl_rm').value===''?'':+$('#cl_rm').value,user:$('#cl_ru').value===''?'':+$('#cl_ru').value},def:$('#cl_def').value===''?'':+$('#cl_def').value,allSteps:$('#cl_all').checked,users:U,types:[...document.querySelectorAll('.cl_t:checked')].map(x=>x.value)};}
- if(CTLV.tab=='tfa'){const roles=[...document.querySelectorAll('.ct_r:checked')].map(x=>x.value);if($('#ct_on').checked&&!roles.length)return toast('اختر من يُطلب منه التحقق');C.tfa={on:$('#ct_on').checked,roles,trustDays:Math.max(1,+$('#ct_days').value||30)};if(C.tfa.on){try{sessionStorage.setItem('tfa_ok_'+ST.token,'1');}catch(e){}}}
+ if(CTLV.tab=='tfa'){const roles=[...document.querySelectorAll('.ct_r:checked')].map(x=>x.value);if($('#ct_on').checked&&!roles.length)return toast('اختر من يُطلب منه التحقق');C.tfa={on:$('#ct_on').checked,roles};try{await kvSet('tfa_sec',null);}catch(e){}if(C.tfa.on){try{sessionStorage.setItem('tfa_ok_'+ST.token,'1');}catch(e){}}}
  await kvSet('ctl',C);ST.ctl=C;try{audLog&&audLog('ctl_save',{info:CTLV.tab});}catch(e){}toast('✅ حُفظت الضوابط');ctlBanner();ctlRedraw();if(CTLV.tab=='tfa'&&C.tfa.on){const S=window._ctlSec||{};if(!S[ST.user.username]&&tfaNeeded()){try{sessionStorage.removeItem('tfa_ok_'+ST.token);}catch(e){}tfaGate();}}}
 async function ctlFreeze(on){if(!(ST.role=='owner'||ST.role=='manager'))return toast('للمالك أو المدير فقط');const C=await ctlLoad();const by=ST.user.name||ST.user.username;
  if(!on){if(!confirm('إنهاء تجميد الحركات المخزنية؟ تأكد من ترحيل تسويات الجرد أولًا.'))return;C.freeze=Object.assign({},C.freeze,{on:false,ended:Date.now(),endedBy:by});}
  else C.freeze={on:true,branches:[...document.querySelectorAll('.cf_b:checked')].map(x=>x.value),reason:($('#cf_r')||{}).value||'',allowAdj:($('#cf_adj')||{}).checked!==false,since:(C.freeze&&C.freeze.on&&C.freeze.since)||Date.now(),by};
  await kvSet('ctl',C);ST.ctl=C;try{audLog&&audLog('ctl_freeze',{info:on?'on':'off'});}catch(e){}toast(on?'🧊 جُمّدت الحركات المخزنية':'🔓 فُتحت الحركات المخزنية');ctlBanner();ctlRedraw();}
-async function ctlTfaReset(u){if(ST.role!='owner')return toast('للمالك فقط');if(!confirm('إعادة تعيين التحقق الثنائي للمستخدم '+u+'؟ سيُطلب منه التسجيل من جديد.'))return;const S=(await kvGet('tfa_sec',{}))||{};delete S[u];await kvSet('tfa_sec',S);toast('♻️ أُعيد التعيين');ctlRedraw();}
+async function ctlTfaReset(id,u){if(ST.role!='owner')return toast('للمالك فقط');if(!confirm('إعادة تعيين التحقق الثنائي للمستخدم '+u+'؟ سيُطلب منه التسجيل من جديد عند دخوله.'))return;try{await rpc('erp_2fa_reset',{_token:ST.token,_user:id});toast('♻️ أُعيد التعيين');}catch(e){toast('❌ '+e.message);}ctlRedraw();}
 try{const _setEO=PAGES.settings;PAGES.settings=async function(){const r=await _setEO.apply(this,arguments);try{if((ST.role=='owner'||ST.role=='manager')&&!$('#ctl_card')){const b=$('#body');const h=await ctlCard();const anchor=$('#set_tabs');if(anchor)anchor.insertAdjacentHTML('afterend',h);else b.insertAdjacentHTML('afterbegin',h);try{typeof setTabsApply=='function'&&setTabsApply();}catch(e){}}}catch(e){console.warn(e);}return r;};}catch(e){}
 // AI: state of controls + manager can freeze/unfreeze via chat
 try{Object.assign(AI_TOOLS,{internal_controls:{l:'الضوابط الداخلية',w:true,d:'حالة الضوابط (إقفال الفترات، تجميد الحركات للجرد، حدود الاعتماد، التحقق الثنائي) أو تنفيذ: action status | freeze_on (branches أسماء الفروع، reason) | freeze_off | lock_until (date YYYY-MM-DD) | unlock. التنفيذ للمالك أو المدير فقط.',s:S_({action:{type:'string',enum:['status','freeze_on','freeze_off','lock_until','unlock']},branches:arr({type:'string'},''),reason:str(''),date:str('')},['action']),
@@ -17608,7 +17609,7 @@ try{Object.assign(AI_TOOLS,{internal_controls:{l:'الضوابط الداخلي�
 
 
 /* ===== EO-2: built-in (local) assistant understands document approval/analytics and stock-count requests directly — before spelling correction touches words like «المحضرة» ===== */
-function aidTok(v){const SY={طلبات:'طلب',فواتير:'فاتوره',سندات:'سند',مردودات:'مرتجع',مرتجعات:'مرتجع',مردود:'مرتجع',عروض:'عرض',تحويلات:'تحويل',اوامر:'امر',طلبيات:'طلب',تسويات:'تسويه',مشتريات:'شراء',مشتري:'شراء',مبيعات:'بيع',مبيع:'بيع',نقاط:'نقطه',اسعار:'سعر',فاتوره:'فاتوره'};
+function aidTok(v){const SY={يوميات:'يوميه',طلبات:'طلب',فواتير:'فاتوره',سندات:'سند',مردودات:'مرتجع',مرتجعات:'مرتجع',مردود:'مرتجع',عروض:'عرض',تحويلات:'تحويل',اوامر:'امر',طلبيات:'طلب',تسويات:'تسويه',مشتريات:'شراء',مشتري:'شراء',مبيعات:'بيع',مبيع:'بيع',نقاط:'نقطه',اسعار:'سعر',فاتوره:'فاتوره'};
  return navNorm(v).replace(/[()«»"'،,.؟?!:]/g,' ').split(' ').map(w=>{w=w.replace(/^(و|ب|ف|لل|ك)?ال(?=..)/,'');return SY[w]||w;}).filter(Boolean);}
 function aidDetectTypes(s){const all=aidAllTypes();const qt=aidTok(s);const stop=['سند','فاتوره','من','في','على','بين'];let best=0,hit=[];
  all.forEach(t=>{const lt=aidTok(aidLabel(t)).filter(w=>!stop.includes(w));if(!lt.length)return;const ok=lt.every(w=>qt.some(z=>z==w||(w.length>3&&z.startsWith(w))||(z.length>3&&w.startsWith(z))));if(!ok)return;const sc=lt.length;if(sc>best){best=sc;hit=[t];}else if(sc==best)hit.push(t);});
@@ -17634,7 +17635,7 @@ async function aidLocalTry(text){const n=navNorm(text);const say=t=>aiView({k:'a
   const list=/(اعرض|قائمه|اظهر|وريني|هات|ما\s*هي|ماهي)/.test(n);if(/سالب/.test(n))a.show=list?'negative':'';else if(/(ليس|ليست|مالها|ما\s*لها|بدون|بلا|صفر|منتهي|نفد|نفذ|لا\s*يوجد)/.test(n))a.show=list?'zero':'';else if(/حد\s*الطلب|الحد\s*الادني/.test(n))a.show=list?'low':'';else if(list)a.show='positive';if(!a.show)delete a.show;
   const r=await aiExec({id:'L'+Date.now(),name:'stock_counts',args:a});if(r.error){say('⚠️ '+r.error);return true;}aqShow(r,n);if(r.items&&r.items.length)say(r.items.slice(0,30).map((o,i)=>`${i+1}. ${o.name}${o.sku?' ('+o.sku+')':''} — ${o.qty}`).join('\n')+(r.items.length>30?`\n… و${r.items.length-30} صنف آخر`:''));return true;}
  const docWord=/(^|\s)(ال)?(سند|سندات|طلب|طلبات|فاتوره|فواتير|عرض|عروض|مرتجع|مرتجعات|مردودات|تحويل|تحويلات|امر|اوامر|تسويه|تسويات|استلام|قبض|دفع|مستندات)(\s|$)/.test(n);if(!docWord)return false;
- const types=aidDetectTypes(text);if(!types.length)return false;const nums=(String(text).match(/\b[A-Za-z]{0,6}-?\d{2,}\b/g)||[]).filter(x=>!/^\d{4}$/.test(x));
+ const types=aidDetectTypes(text);if(!types.length)return false;const nums=(String(text).match(/\b(?=[A-Za-z0-9\-\/_]*\d)[A-Za-z][A-Za-z0-9\-\/_]*\b/g)||[]).filter(x=>!/^\d{4}$/.test(x));
  const action=aidDetectAction(n);const status=aidDetectStatus(n);const receipt=types.includes('QORDER')?aidDetectReceipt(n):'';const per=aidDetectPeriod(n);
  const isQ=/(^|\s)(كم|عدد|قيمه|اجمالي|مجموع|ما\s*هي|ماهي|ماهو|ما\s*هو|اعرض|اظهر|قائمه|وريني|هات|تقرير|ملخص|حلل|تحليل)(\s|$)/.test(n);
  if(action){const args=Object.assign({action,types,status:status&&status!='confirmed'&&status!='void'?status:(action=='confirm'?'unconfirmed':'any')},per);if(receipt)args.receipt=receipt;if(nums.length){args.numbers=nums;if(!status)args.status='any';}
@@ -17650,6 +17651,102 @@ async function aidLocalTry(text){const n=navNorm(text);const say=t=>aiView({k:'a
   if(r.documents&&r.documents.length&&(args.list||r.count<=10))say(r.documents.slice(0,30).map(d=>`• ${d.no} — ${d.type} — ${d.date} — ${d.party||''} — ${d.status} — ${m(d.value)}${d.remaining_value!=null?' (متبقي '+m(d.remaining_value)+')':''}`).join('\n'));return true;}
  return false;}
 try{const _alEO=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files.length)&&String(text||'').trim()&&await aidLocalTry(String(text))){try{aiRenderMsgs();}catch(e){}return;}}catch(e){console.warn('aidLocal',e);}return _alEO.apply(this,arguments);};}catch(e){}
+
+
+/* ===== EQ: AI — create documents from their source documents (single or bulk, multi-step chains with confirmation), POS day-close approvals ===== */
+// ---- POS day closes join the bulk approval engine
+try{
+ const _atoEQ=aidTypeOk;aidTypeOk=function(t){if(t=='POSCLOSE')return canSee('posday');return _atoEQ.apply(this,arguments);};
+ const _albEQ=aidLabel;aidLabel=function(t){if(t=='POSCLOSE')return 'يومية نقاط البيع';return _albEQ.apply(this,arguments);};
+ const _aatEQ=aidAllTypes;aidAllTypes=function(){const L=_aatEQ.apply(this,arguments);if(canSee('posday')&&!L.includes('POSCLOSE'))L.push('POSCLOSE');return L;};
+ const _aldEQ=aidLoad;aidLoad=async function(a){const R=aidResolveTypes(a.types);const wantPC=R.types.includes('POSCLOSE');const X=await _aldEQ.apply(this,arguments);if(X.error||!wantPC)return X;
+  let ss=[];try{ss=(await dbList('possession')).filter(s=>s.closed);}catch(e){}ss.forEach(s=>{s.__t='POSCLOSE';s.date=s.date!=null?s.date:(s.closedAt?Math.floor(s.closedAt/86400000):s.date);s.total=s.total!=null?s.total:(+s.sales||+s.net||0);});
+  ss=ss.filter(d=>aidStatusMatch(d,a.status));if(a.branch){try{const bs=await dbList('branch');const b=aiFind(bs,a.branch,['name','code']);if(b)ss=ss.filter(s=>s.branchId==b._id);}catch(e){}}
+  if(a.numbers&&a.numbers.length){const N=new Set(a.numbers.map(x=>String(x).trim().toLowerCase()));ss=ss.filter(d=>N.has(String(d.no||'').toLowerCase()));}
+  X.L=X.L.concat(ss);return X;};
+ const _aplEQ=aidPlan;aidPlan=function(d,action){if(d.__t!='POSCLOSE')return _aplEQ.apply(this,arguments);let s=aidStatusOf(d);if(s=='void')return {err:'ملغاة'};
+  if(action=='confirm'){if(s=='confirmed')return {err:'مؤكدة مسبقًا'};const steps=[];for(let i=0;i<6&&s!='confirmed';i++){const nx=flowNext(s,'POSCLOSE');if(!nx)break;if(!canDoc(nx.perm,'POSCLOSE'))return {err:'لا تملك صلاحية «'+(DOC_ACTION_LABEL[nx.perm]||nx.perm)+'» لليوميات',perm:true};steps.push(nx.perm);s=nx.status;}return steps.length?{steps}:{err:'لا توجد مرحلة تالية'};}
+  const st=flowStep(s,action,'POSCLOSE');if(!st||!st.perm)return {err:'الإجراء غير متاح'};return {steps:[action]};};
+ const _arEQ=aidRunOne;aidRunOne=async function(d,P){if(d.__t!='POSCLOSE')return _arEQ.apply(this,arguments);let last='';const ot=toast;toast=x=>{last=String(x);try{ot(x);}catch(e){}};
+  try{for(const step of P.steps){const before=((await dbList('possession')).find(x=>x._id==d._id)||{}).status||'draft';await sessAdvance(d._id,step);await aiSleep(80);const now=((await dbList('possession')).find(x=>x._id==d._id)||{}).status||'draft';if(now==before)return {ok:false,why:last||'تعذر التنفيذ'};}
+   return {ok:true,to:((await dbList('possession')).find(x=>x._id==d._id)||{}).status};}catch(e){return {ok:false,why:e.message};}finally{toast=ot;try{closeM();}catch(e){}}};
+}catch(e){console.warn('EQ posclose',e);}
+
+// ---- source → target graph (from the document definitions) + payments
+const MKF_VOU={RECEIPT:['SALE','POS'],PAYMENT:['PURCHASE']};
+function mkfSrcOf(to){if(MKF_VOU[to])return MKF_VOU[to];const c=DOCS[to];return c&&c.src?c.src.map(s=>s[0]).filter(Boolean):[];}
+function mkfPath(from,to){if(from==to)return [];const Q=[[from]],seen=new Set([from]);const targets=[...Object.keys(DOCS),'RECEIPT','PAYMENT'];
+ while(Q.length){const p=Q.shift();const last=p[p.length-1];for(const t of targets){if(seen.has(t))continue;if(mkfSrcOf(t).includes(last)){const np=p.concat([t]);if(t==to)return np.slice(1);if(!MKF_VOU[t]&&np.length<4){seen.add(t);Q.push(np);}}}}return null;}
+// what does «فاتورة» / «مرتجع» mean for a given source
+function mkfTargetFor(word,src){const w=navNorm(word||'');const S=src||'';
+ if(/قبض|تحصيل/.test(w))return 'RECEIPT';if(/سند\s*دفع|سندات\s*دفع|صرف|سداد/.test(w))return 'PAYMENT';
+ if(/مرتجع|مردود|ارجاع/.test(w)){if(/شراء|مشتريات|مورد/.test(w))return 'PRETURN';if(/نقاط|نقطه|pos/.test(w))return 'POSRETURN';if(/بيع|مبيعات|عميل/.test(w))return 'SRETURN';return S=='POS'?'POSRETURN':(S=='PURCHASE'||S=='RECEIVE'||S=='QORDER'||S=='VREQ')?'PRETURN':'SRETURN';}
+ if(/استلام|توريد/.test(w))return 'RECEIVE';
+ if(/فاتور|فواتير/.test(w)){if(/شراء|مشتريات/.test(w))return 'PURCHASE';if(/بيع|مبيعات/.test(w))return 'SALE';return (S=='RECEIVE'||S=='QORDER')?'PURCHASE':'SALE';}
+ const R=aidResolveTypes([word]).types;return R.length==1?R[0]:'';}
+function mkfDefaultSrc(to){return {RECEIVE:'QORDER',PURCHASE:'RECEIVE',SALE:'QUOTE',SRETURN:'SALE',PRETURN:'PURCHASE',POSRETURN:'POS',RECEIPT:'SALE',PAYMENT:'PURCHASE'}[to]||'';}
+async function mkfSources(a){const inv=await dbList('invoice');let src=a.source_types&&a.source_types.length?aidResolveTypes(a.source_types).types:[];const tgt=a.target_codes;
+ if(!src.length)src=[mkfDefaultSrc(tgt[0])].filter(Boolean);if(!src.length)return {error:'حدد نوع السند المصدر'};
+ const X=await aidLoad({types:src,status:a.source_status||(a.confirm_sources?'any':'confirmed'),receipt:a.receipt,party:a.party,branch:a.branch,from:a.from,to:a.to,numbers:a.numbers});if(X.error)return X;let L=X.L.filter(d=>!AID_VOU[d.__t]&&aidStatusOf(d)!='void');
+ if(a.mobile){const q=String(a.mobile).replace(/\D/g,'').slice(-9);L=L.filter(d=>String(d.partyMobile||d.mobile||d.phone||'').replace(/\D/g,'').endsWith(q));}
+ const first=tgt[0];const step1=(mkfPath(src[0],first)||[first])[0];const used=new Set(inv.filter(x=>x.source&&x.type==step1&&aidStatusOf(x)!='void').map(x=>x.source));
+ if(a.unused_only!==false&&!MKF_VOU[step1])L=L.filter(d=>!used.has(d._id));
+ if(MKF_VOU[step1])L=L.filter(d=>(+d.total||0)-(+d.paid||0)>0.009);
+ return {L:L.sort((x,y)=>(+x.date||0)-(+y.date||0)).slice(0,Math.min(200,+a.limit||200)),src};}
+async function mkfOne(srcDoc,steps,P){const out={source:srcDoc.no,source_type:aidLabel(srcDoc.__t),created:[]};let cur=srcDoc;let last='';const ot=toast;toast=x=>{last=String(x);try{ot(x);}catch(e){}};
+ try{if(aidStatusOf(cur)!='confirmed'){if(!P.confirm_sources){out.error='السند المصدر غير مؤكد';return out;}const pl=aidPlan(cur,'confirm');if(!pl.steps){out.error=pl.err;return out;}const r=await aidRunOne(cur,pl);if(!r.ok){out.error='تعذر تأكيد المصدر: '+r.why;return out;}out.source_confirmed=true;}
+  for(let i=0;i<steps.length;i++){const to=steps[i];const final=i==steps.length-1;const doConfirm=final?!!P.confirm:true;last='';
+   if(MKF_VOU[to]){const kind=to;const before=new Set(((await dbList('voucher'))||[]).map(v=>v._id));vouNew(kind,cur.party,cur._id);await aiSleep(900);const F=window._vForm||{};
+    if(!(F.alloc||[]).length||!(+F.amount>0)){out.error='لا يوجد مبلغ مستحق على '+cur.no;return out;}await vouSave(doConfirm?'confirmed':'draft');await aiSleep(200);const nv=((await dbList('voucher'))||[]).find(v=>!before.has(v._id)&&(v.alloc||[]).some(z=>z.id==cur._id));
+    if(!nv){out.error=last||'تعذر حفظ السند';return out;}out.created.push({type:aidLabel(kind),no:nv.no,amount:r2(+nv.amount||0),status:AID_ST[nv.status||'draft']});cur=Object.assign(nv,{__t:kind});continue;}
+   let opened=false;for(let tr=0;tr<2&&!opened;tr++){try{window._mkFrom={source:cur._id};await openDoc(to,'');for(let w=0;w<25;w++){if($('#d_date')&&$('#d_branch')&&DOC&&DOC.type==to&&DOC.source==cur._id&&$('#docbody'))break;await aiSleep(160);}await aiSleep(200);opened=true;}catch(e){last=e.message;await aiSleep(500);}}if(DOC.source!=cur._id||!(DOC.items||[]).length){out.error=`لا يمكن إنشاء ${aidLabel(to)} من ${aidLabel(cur.__t)}`+(last?' — '+last:'');return out;}
+   if(P.date&&$('#d_date'))$('#d_date').value=P.date;
+   try{await docSave();}catch(e){await aiSleep(600);try{await docSave();}catch(e2){out.error=e2.message;return out;}}await aiSleep(150);const nid=(DOC.id&&DOC.id.id)||DOC.id;if(!nid){out.error=last||'تعذر الحفظ';return out;}
+   let nd=(await dbList('invoice')).find(x=>x._id==nid);if(!nd){out.error='لم يُحفظ السند';return out;}nd.__t=to;
+   if(doConfirm){const pl=aidPlan(nd,'confirm');if(pl.steps){const r=await aidRunOne(nd,pl);if(!r.ok){out.created.push({type:aidLabel(to),no:nd.no,status:AID_ST[aidStatusOf(nd)],warning:'لم يُؤكَّد: '+r.why});if(!final){out.error='توقفت السلسلة لأن '+aidLabel(to)+' لم يُؤكَّد';return out;}continue;}}else if(!final){out.created.push({type:aidLabel(to),no:nd.no,warning:pl.err});out.error='توقفت السلسلة: '+pl.err;return out;}
+    nd=(await dbList('invoice')).find(x=>x._id==nid)||nd;nd.__t=to;}
+   out.created.push({type:aidLabel(to),no:nd.no,value:r2(+nd.total||0),status:AID_ST[aidStatusOf(nd)],source_no:cur.no});cur=nd;}
+  out.ok=true;return out;}catch(e){out.error=e.message||String(e);return out;}finally{toast=ot;}}
+async function mkfPrepare(a){let tg=(a.targets&&a.targets.length?a.targets:[a.target]).filter(Boolean);if(!tg.length)return {error:'حدد السند المطلوب إنشاؤه'};
+ const srcHint=a.source_types&&a.source_types.length?aidResolveTypes(a.source_types).types[0]:'';
+ // resolve each requested target in order; «فاتورة» after «استلام» means a purchase invoice
+ const codes=[];let prev=srcHint;for(const t of tg){const up=String(t).toUpperCase();const c=(DOCS[up]||MKF_VOU[up])?up:mkfTargetFor(t,prev);if(!c)return {error:'لم أفهم نوع السند «'+t+'»'};codes.push(c);prev=c;}
+ a.target_codes=codes;const S=await mkfSources(a);if(S.error)return S;const src=S.src[0];
+ // full chain from the source type through every requested target (missing intermediate steps are added, e.g. طلب شراء → استلام → فاتورة شراء)
+ let chain=[];let from=src;for(const c of codes){const p=mkfPath(from,c);if(!p)return {error:`لا يمكن إنشاء ${aidLabel(c)} من ${aidLabel(from)}`};chain=chain.concat(p);from=c;}
+ for(const t of chain){if(!MKF_VOU[t]&&!canDoc('create',t))return {error:'لا تملك صلاحية إنشاء '+aidLabel(t)};if(MKF_VOU[t]&&!canSee(t=='RECEIPT'?'receipts':'payments'))return {error:'لا تملك صلاحية '+aidLabel(t)};}
+ return {L:S.L,chain,src};}
+async function mkfRun(a,P0){const back=ST.page;const pr=P0||await mkfPrepare(a);if(pr.error)return pr;if(!pr.L.length)return {done:0,message:MKF_VOU[pr.chain[0]]?'لا توجد فواتير عليها مبالغ مستحقة (مؤكدة وغير مسددة)':'لا توجد سندات مصدر مطابقة (مؤكدة ولم تُستخدم مصدرًا من قبل)'};
+ const res=[];let i=0;for(const d of pr.L){i++;AI.stage=`⚙️ ${i}/${pr.L.length} — ${aidLabel(d.__t)} ${d.no||''} → ${pr.chain.map(aidLabel).join(' → ')}`;try{aiRenderMsgs();}catch(e){}res.push(await mkfOne(d,pr.chain,a));}
+ AI.stage='';try{aidGoBack(back);}catch(e){}const ok=res.filter(r=>r.ok),bad=res.filter(r=>!r.ok);
+ return {chain:pr.chain.map(aidLabel).join(' ← '),sources:res.length,completed:ok.length,failed:bad.length,results:res.slice(0,80)};}
+try{Object.assign(AI_TOOLS,{create_from_source:{l:'إنشاء سندات من سنداتها المصدر',w:true,
+ d:'ينشئ سندًا أو سلسلة سندات من سند مصدر واحد أو مجموعة سندات مصدر، ويربط كل سند بمصدره (رقم المصدر يُحفظ في السند)، مع التأكيد اختياريًا. أمثلة: «أنشئ سند استلام من طلب الشراء PO-12» → targets:[RECEIVE], numbers:[PO-12]. «أنشئ فاتورة من سند الاستلام» → فاتورة شراء. «أنشئ مرتجع من فاتورة البيع S-5». «أنشئ سندات استلام لطلبات الشراء التي لم تُستلم ثم أكدها ثم أنشئ فواتير شراء منها وأكدها» → targets:[RECEIVE,PURCHASE], source_types:[QORDER], receipt:unreceived, confirm:true. «أنشئ فواتير بيع من عروض الأسعار التي لم تُنفذ» → targets:[SALE], source_types:[QUOTE]. «سندات قبض للفواتير غير المحصلة» → targets:[RECEIPT]. مرتجعات نقاط البيع لعميل برقم جوال → targets:[POSRETURN], mobile. الخطوات الوسيطة تُؤكَّد تلقائيًا لأنها مصدر للخطوة التالية؛ confirm يخص السند الأخير. targets: أكواد (RECEIVE, PURCHASE, SALE, SRETURN, PRETURN, POSRETURN, RECEIPT, PAYMENT) أو كلمات عربية.',
+ s:S_({targets:arr({type:'string'},'السندات المطلوب إنشاؤها بالترتيب'),source_types:arr({type:'string'},'نوع السند المصدر'),numbers:arr({type:'string'},'أرقام سندات مصدر محددة'),receipt:{type:'string',enum:['any','unreceived','partial','open','late']},source_status:{type:'string',enum:['confirmed','any','draft']},confirm_sources:bool('تأكيد المصادر غير المؤكدة أولًا'),confirm:bool('تأكيد السند الأخير المُنشأ'),unused_only:bool('المصادر غير المستخدمة فقط (افتراضي نعم)'),party:str('العميل/المورد'),mobile:str('جوال العميل'),branch:str('الفرع'),from:str(''),to:str(''),date:str('تاريخ السندات الجديدة YYYY-MM-DD'),limit:num('')},['targets']),
+ vis:()=>aidAllTypes().length>0,p:()=>true,
+ pre:async a=>{const pr=await mkfPrepare(a);AID_PRE.set(a,{prep:pr});if(pr.error)return '⚠️ '+pr.error;return `إنشاء ${pr.chain.map(aidLabel).join(' ← ')} لـ ${pr.L.length} سند مصدر (${aidLabel(pr.src)})${a.confirm?' مع تأكيد '+aidLabel(pr.chain[pr.chain.length-1]):''}${pr.chain.length>1?'\nالخطوات الوسيطة تُؤكَّد تلقائيًا':''}${pr.L.length?'\nالمصادر: '+pr.L.slice(0,15).map(d=>d.no).join('، ')+(pr.L.length>15?' …':''):''}`;},
+ sum:a=>(AID_PRE.get(a)||{}).s||'إنشاء سندات من مصادرها',
+ f:async a=>{const P0=(AID_PRE.get(a)||{}).prep;if(P0&&P0.error)return {error:P0.error};return mkfRun(a,P0);}}});}catch(e){console.warn('EQ tool',e);}
+try{const _sysEQ=aiSystem;aiSystem=function(){return _sysEQ.apply(this,arguments)+`
+- إنشاء سند من سند آخر (استلام من طلب شراء، فاتورة شراء من استلام، فاتورة بيع من عرض سعر، مرتجع من فاتورة، سند قبض/دفع لفاتورة) فرديًا أو جماعيًا أو كسلسلة مع التأكيد → create_from_source باستدعاء واحد (targets بالترتيب). «فاتورة» من استلام = فاتورة شراء، ومن عرض سعر = فاتورة بيع. «مرتجع» من فاتورة بيع = مرتجع مبيعات ومن فاتورة شراء = مرتجع مشتريات ومن نقاط البيع = مرتجع نقاط بيع.
+- «أكّد يوميات نقاط البيع» → bulk_document_action بـ types:[POSCLOSE].`;};}catch(e){}
+
+// ---- built-in (local) assistant: understand «أنشئ … من/بـ …» requests, including chains
+function mkfLocalParse(text){const raw=String(text);const n=navNorm(raw);
+ const CV=/(?:^|\s)(?:قم\s*ب|قوم\s*ب|اريد|ابي|ابغى|نفذ)?\s*(انشئ|انشاء|انشي|اعمل|عمل|سو|سوي|اصدر|اصدار|حول|تحويل|كون|سجل|جهز)\s+/g;let mm,idx=[];while((mm=CV.exec(n)))idx.push({i:mm.index,e:mm.index+mm[0].length});if(!idx.length)return null;
+ const segs=idx.map((x,k)=>n.slice(x.e,k+1<idx.length?idx[k+1].i:n.length));
+ const tgWords=[],tails=[];segs.forEach(s=>{const m=s.match(/^(.*?)(?:\s+(?:من|ل|لل|لـ|على|عن)\s+|\s+(?=ب(?:ال)?(?:طلب|طلبات|عروض|عرض|فواتير|فاتوره|سند|سندات|استلام|استلامات|اوامر|مرتجع|يوميات)))(.*)$/);tgWords.push((m?m[1]:s).replace(/^(ال)/,'').trim());tails.push(m?m[2]:'');});
+ const T=tgWords.filter(w=>/استلام|فاتور|فواتير|مرتجع|مردود|قبض|دفع|سند|سندات|تحصيل/.test(w));if(!T.length)return null;
+ const src=(tails[0]||'').replace(/^ب/,'');let st=aidDetectTypes(src);if(!st.length){const s2=aidDetectTypes(src.replace(/^ال/,''));st=s2;}
+ const after=n.slice(idx[idx.length-1].e);const confirm=/(اكد|تاكيد|اعتمد|اعتماد|رحل|ترحيل)/.test(after)||/(ثم|و)\s*(اكد|تاكيد|اعتمد)(ها|هم)?\s*$/.test(n);
+ const nums=(raw.match(/\b(?=[A-Za-z0-9\-\/_]*\d)[A-Za-z][A-Za-z0-9\-\/_]*\b|\b\d{2,}\b/g)||[]).filter(x=>!/^\d{4}$/.test(x)&&!/^(00966|966|0)?5\d{8}$/.test(x));const mob=(raw.match(/\b0?5\d{8}\b|\b9665\d{8}\b/)||[])[0];
+ const a={targets:T,confirm,source_types:st.length?st.slice(0,1):undefined};if(nums.length)a.numbers=nums;if(mob)a.mobile=mob;
+ if(st.includes('QORDER')||/طلب(ات)?\s*(ال)?شراء/.test(src)){const r=aidDetectReceipt(src);if(r)a.receipt=r;}const ss=aidDetectStatus(src);if(ss&&ss!='confirmed'){a.source_status=ss=='draft'?'draft':'any';a.confirm_sources=true;}
+ if(/غير\s*(ال)?مؤكد|المحضر|محضر/.test(src))a.confirm_sources=true;const per=aidDetectPeriod(src);Object.assign(a,per);
+ const bm=raw.match(/(?:في|ب|فى)\s*(?:ال)?فرع\s+([^\s،,.؟?]+(?:\s+[^\s،,.؟?]+)?)/);if(bm)a.branch=bm[1];return a;}
+try{const _alEQ=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files.length)){const a=mkfLocalParse(text);if(a){const say=t=>aiView({k:'a',text:t});const r=await aiExec({id:'L'+Date.now(),name:'create_from_source',args:a});
+   if(r.cancelled)say('تم الإلغاء.');else if(r.error)say('⚠️ '+r.error);else if(!r.chain)say('ℹ️ '+(r.message||'لا توجد سندات مطابقة'));else{const L=[`✅ **${r.chain}** — اكتمل ${r.completed} من ${r.sources}`+(r.failed?` • تعذّر ${r.failed}`:'')];(r.results||[]).slice(0,30).forEach(x=>L.push(`• ${x.source_type} ${x.source}: `+(x.created||[]).map(c=>`${c.type} **${c.no}**${c.status?' ('+c.status+')':''}${c.warning?' ⚠️ '+c.warning:''}`).join(' ← ')+(x.error?` ⚠️ ${x.error}`:'')));if(r.message)L.push(r.message);say(L.join('\n'));}
+   try{aiRenderMsgs();}catch(e){}return;}}}catch(e){console.warn('mkfLocal',e);}return _alEQ.apply(this,arguments);};}catch(e){}
 
 </script>
 </body>
