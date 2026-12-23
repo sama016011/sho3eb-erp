@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.23-ET';
+const BUILD='2026.12.23-EU';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -11515,7 +11515,7 @@ function panCompare(){const d=new Date();const y=d.getUTCFullYear(),mo=d.getUTCM
  const tbl=(t,L)=>`<div class="card" style="overflow:auto"><b>${t}</b><table><tr><th>البند</th><th>الشهر الحالي</th><th>الشهر السابق</th><th>الفرق</th><th>الانحراف</th></tr>${L.map(r=>{const v=vr(r.c,r.p);return `<tr style="${Math.abs(v)>=25?'background:'+(v>0?'#fef2f2':'#f0fdf4'):''}"><td>${esc(r.k)}</td><td>${m(r.c)}</td><td>${m(r.p)}</td><td>${m(r.c-r.p)}</td><td style="color:${v>0?'#dc2626':'#16a34a'};font-weight:700">${v>0?'▲':'▼'} ${Math.abs(v).toFixed(1)}%</td></tr>`;}).join('')||'<tr><td colspan="5" class="muted">لا بيانات</td></tr>'}</table></div>`;
  window._panRows=[['البند','الشهر الحالي','الشهر السابق','الفرق','الانحراف %'],...rows(cur.C,prev.C).map(r=>[r.k,Math.round(r.c),Math.round(r.p),Math.round(r.c-r.p),Math.round(vr(r.c,r.p)*10)/10])];
  const vt=vr(cur.t,prev.t);$('#pan_b').innerHTML=`<div class="cards">${kpi('📅 الشهر الحالي',m(cur.t))}${kpi('📅 الشهر السابق',m(prev.t))}${kpi('📈 التغير',(vt>0?'▲ ':'▼ ')+Math.abs(vt).toFixed(1)+'%',vt>0?'low':'ok')}${kpi('🎯 الميزانية التقديرية',bud?m(bud)+' • '+(cur.t>bud?'⚠️ تجاوز '+m(cur.t-bud):'المتبقي '+m(bud-cur.t)):'غير محددة',bud&&cur.t>bud?'low':'')}</div>
-  <div class="card bar noprint"><label>ميزانية مشتريات ${key}</label><input type="number" value="${bud||''}" style="width:160px" onchange="PAN.budget[${JSON.stringify(key)}]=+this.value||0;kvSet('purchbudget',PAN.budget).then(()=>go('purchanalytics'))"><span class="muted" style="font-size:12px">الصفوف الملوّنة انحرافها 25% أو أكثر</span></div>
+  <div class="card bar noprint"><label>ميزانية مشتريات ${key}</label><input type="number" value="${bud||''}" style="width:160px" onchange="PAN.budget['${key}']=+this.value||0;kvSet('purchbudget',PAN.budget).then(()=>go('purchanalytics'))"><span class="muted" style="font-size:12px">الصفوف الملوّنة انحرافها 25% أو أكثر</span></div>
   <div class="card"><b>📊 الإنفاق الشهري (آخر 6 أشهر)</b>${(()=>{const L=[];for(let k=5;k>=0;k--){const x=monthTot(y,mo-k);L.push({l:new Date(Date.UTC(y,mo-k,1)).toISOString().slice(0,7),t:x.t});}const mx=Math.max(1,...L.map(x=>x.t));return `<div style="display:flex;gap:10px;align-items:flex-end;height:160px;margin-top:10px">${L.map(x=>`<div style="flex:1;text-align:center"><div style="font-size:10px">${Math.round(x.t)}</div><div style="height:${Math.max(3,x.t/mx*120)}px;background:var(--p);border-radius:6px 6px 0 0"></div><div style="font-size:11px">${x.l}</div></div>`).join('')}</div>`;})()}</div>
   ${tbl('🏢 حسب المورد',rows(cur.C,prev.C))}${tbl('🗂️ حسب الفئة',rows(cur.G,prev.G))}`;}
 function panAdvice(){const d=new Date();const a=Math.floor(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-3,1)/864e5);PAN.from=PAN.from||new Date(a*864e5).toISOString().slice(0,10);const K=panKpiData();const L=K.L;const tips=[];
@@ -17896,6 +17896,17 @@ try{const _alES=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files
   else if(q.tool=='demo_web_orders')say(`🧪 تم إنشاء طلبات الموقع التجريبية **${r.batch}**: ${r.orders} طلب (${r.status})${r.invoices?' و'+r.invoices+' فاتورة بيع':''} بإجمالي ${m(r.total)}\n• عملاء جدد تجريبيون: ${r.new_customers} • عملاء حاليون: ${r.existing_customers}\n${r.note}`);
   else say('↩️ تم التراجع:\n'+(r.undone||[]).map(u=>`• ${u.batch}: حُذف ${u.orders_removed||0} طلب و${u.invoices_removed} فاتورة و${u.web_customers_removed||0} عميل موقع تجريبي (مع حساباتهم ${u.customers_removed})، وأُعيد رصيد ${u.stock_restored_items} صنف`).join('\n'));
   try{aiRenderMsgs();}catch(e){}return;}}}catch(e){console.warn('wdLocal',e);}return _alES.apply(this,arguments);};}catch(e){}
+
+
+/* ===== EU: night themes — light tinted rows/cells (red/green/amber/blue/…) become dark tints with readable text ===== */
+(function(){const G={'220,38,38':['#fef2f2','#fee2e2','#fecaca','#fff1f2','#ffe4e6'],'22,163,74':['#f0fdf4','#dcfce7','#bbf7d0','#ecfdf5','#d1fae5'],'217,119,6':['#fff7ed','#ffedd5','#fef3c7','#fffbeb','#fef9c3','#fefce8','#fde68a'],
+ '59,130,246':['#eff6ff','#dbeafe','#e0f2fe','#f0f9ff','#bfdbfe'],'139,92,246':['#f5f3ff','#ede9fe','#faf5ff','#f3e8ff'],'219,39,119':['#fdf2f8','#fce7f3'],'8,145,178':['#ecfeff','#cffafe','#f0fdfa','#ccfbf1']};
+ const T=':is([data-theme=dark],[data-theme=midnight])';let css='';
+ for(const rgb in G){const sel=G[rgb].flatMap(c=>[`${T} [style*="background:${c}"]`,`${T} [style*="background: ${c}"]`,`${T} [style*="background-color:${c}"]`]).join(',');
+  css+=`${sel}{background:rgba(${rgb},.22)!important;color:var(--tx)!important}`;css+=`[data-theme=midnight] :is(${G[rgb].map(c=>`[style*="background:${c}"]`).join(',')}){background:rgba(${rgb},.26)!important}`;}
+ // coloured figures inside those rows stay readable on dark backgrounds
+ css+=`${T} [style*="color:#dc2626"],${T} [style*="color:#b91c1c"]{color:#f87171!important}${T} [style*="color:#16a34a"],${T} [style*="color:#166534"],${T} [style*="color:#15803d"]{color:#4ade80!important}${T} [style*="color:#92400e"],${T} [style*="color:#b45309"]{color:#fbbf24!important}${T} [style*="color:#1d4ed8"],${T} [style*="color:#1e40af"]{color:#93c5fd!important}`;
+ const st=document.createElement('style');st.id='eu_dark_tints';st.textContent=css;(document.head||document.documentElement).appendChild(st);})();
 
 </script>
 </body>
