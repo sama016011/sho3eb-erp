@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.23-ER';
+const BUILD='2026.12.23-ES';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -17841,6 +17841,58 @@ try{const _alER=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files
   else if(r.batches)say(r.batches.length?r.batches.map(b=>`• ${b.batch} — ${b.branch} — ${b.invoices} فاتورة — ${m(b.total)} — ${b.at}${b.undone?' (تم التراجع)':''}`).join('\n'):'لا توجد عمليات بيع تجريبي');
   else say('↩️ تم التراجع:\n'+(r.undone||[]).map(u=>`• ${u.batch}: حُذفت ${u.invoices_removed} فاتورة و${u.customers_removed} عميل تجريبي${u.returns_removed?' و'+u.returns_removed+' مرتجع':''}، وأُعيد رصيد ${u.stock_restored_items} صنف`).join('\n'));
   try{aiRenderMsgs();}catch(e){}return;}}}catch(e){console.warn('erLocal',e);}return _alER.apply(this,arguments);};}catch(e){}
+
+
+/* ===== ES: owner-only TRIAL website orders — N demo web customers, web orders and sales invoices, all tagged and fully reversible ===== */
+async function wdPrepare(a){if(ST.role!='owner')return {error:'الطلبات التجريبية للموقع للمالك فقط'};const N=Math.min(1000,Math.max(1,+a.customers||50));const per=Math.min(10,Math.max(1,+a.orders_per_customer||1));
+ const cx=await aqCtx();const SM=await aqStockMap();const wh=docDefWh('SALE');let P=cx.prods.filter(p=>p.active!==false&&p.web!==false&&p.hideWeb!==true&&(+p.price||0)>0);
+ if(a.category){const q=navNorm(a.category);P=P.filter(p=>navNorm(p.category).includes(q));}if(a.in_stock_only!==false)P=P.filter(p=>p.track===false||p.kind=='service'||aqQty(p,SM,wh)>0);
+ if(!P.length)return {error:'لا توجد أصناف معروضة في الموقع'+(a.in_stock_only!==false?' ولها رصيد في مستودع البيع':'')};
+ let ex=[];if(a.include_existing!==false){const [wc,pt]=await Promise.all([dbList('webcust').catch(()=>[]),dbList('party')]);ex=wc.filter(c=>!c.demo&&!c.blocked&&(c.mobile||c._id)).map(c=>({name:c.name||'عميل الموقع',mobile:c.mobile||c._id,email:c.email||'',city:c.city||''}));
+  pt.filter(c=>c.type=='CUSTOMER'&&!c.demo&&c.ptype=='عميل الموقع'&&!ex.some(e=>normMob(e.mobile)==normMob(c.mobile))).forEach(c=>ex.push({name:c.name,mobile:c.mobile||c.phone||'',email:c.email||'',city:c.city||'',party:c._id}));ex=ex.slice(0,N);}
+ return {N,per,P,ex,wh,SM,status:a.status||'delivered',inv:a.invoices!==false,confirm:a.confirm!==false};}
+async function wdRun(a,P0){const pr=P0||await wdPrepare(a);if(pr.error)return pr;const B='W'+Date.now().toString(36).toUpperCase();const by=ST.user.name||ST.user.username;const now=Date.now();const day=a.date?dnum(a.date):today();
+ const custs=pr.ex.map(c=>Object.assign({existing:true},c));const newWC=[],newP=[];
+ for(let i=custs.length;i<pr.N;i++){const mob='05991'+String(10000+Math.floor(Math.random()*89999)).slice(-5);const nm='عميل موقع تجريبي '+String(i+1).padStart(3,'0');const c={name:nm,mobile:mob,email:'demo'+(i+1)+'.'+B.toLowerCase()+'@example.com',city:['الرياض','جدة','الدمام','مكة','المدينة'][i%5]};custs.push(c);
+  newWC.push({id:'demo_'+B+'_w'+i,data:{name:nm,mobile:mob,email:c.email,city:c.city,at:now,orders:pr.per,lastOrder:now,demo:true,demoBatch:B}});}
+ // customers as accounting parties (needed for invoices)
+ const parties=await dbList('party');custs.forEach((c,i)=>{if(c.party)return;const ex=parties.find(x=>x.type!='SUPPLIER'&&normMob(x.mobile||x.phone)==normMob(c.mobile));if(ex){c.party=ex._id;return;}const id='demo_'+B+'_p'+i;c.party=id;newP.push({id,data:{name:c.name,type:'CUSTOMER',mobile:c.mobile,phone:c.mobile,email:c.email||'',city:c.city||'',ptype:'عميل الموقع',payStatus:'كاش',openBal:0,balance:0,active:true,demo:true,demoBatch:B,createdAt:now,createdBy:by}});});
+ AI.stage='👥 إنشاء '+(newWC.length)+' عميل موقع تجريبي';try{aiRenderMsgs();}catch(e){}for(let i=0;i<newWC.length;i+=100)await dbPutMany('webcust',newWC.slice(i,i+100));for(let i=0;i<newP.length;i+=100)await dbPutMany('party',newP.slice(i,i+100));
+ // orders: 1-3 random lines each, never beyond the available stock
+ const left={};pr.P.forEach(p=>left[p._id]=(p.track===false||p.kind=='service')?1e9:Math.floor(aqQty(p,pr.SM,pr.wh)+1e-9));const orders=[],invs=[],dq={};let seq=0,total=0;
+ for(const c of custs){for(let k=0;k<pr.per;k++){const pool=pr.P.filter(p=>left[p._id]>0);if(!pool.length)break;const n=1+Math.floor(Math.random()*Math.min(3,pool.length));const items=[];const pick=pool.slice().sort(()=>Math.random()-.5).slice(0,n);
+  pick.forEach(p=>{const q=Math.min(left[p._id],1+Math.floor(Math.random()*3));if(q<=0)return;left[p._id]-=q;if(p.track!==false&&p.kind!='service')dq[p._id]=(dq[p._id]||0)+q;items.push({productId:p._id,name:p.name,sku:p.sku||'',qty:q,price:+p.price,taxable:p.taxable!==false,cost:+p.cost||0});});if(!items.length)continue;
+  seq++;const sub=items.reduce((s,x)=>s+x.qty*x.price,0);const vat=+(items.filter(x=>x.taxable).reduce((s,x)=>s+x.qty*x.price,0)*(ST.tax/100)).toFixed(2);const tot=+(sub+vat).toFixed(2);total+=tot;const no='DEMO-'+B+'-'+String(seq).padStart(4,'0');
+  const log=[{s:'new',at:now,by:'customer'}];if(pr.status!='new')['confirmed','preparing','shipped','delivered'].slice(0,['confirmed','preparing','shipped','delivered'].indexOf(pr.status)+1).forEach(s=>log.push({s,at:now,by}));
+  const iid='demo_'+B+'_i'+seq;const o={no,name:c.name,mobile:c.mobile,email:c.email||'',city:c.city||'',address:'عنوان تجريبي',items:items.map(x=>({productId:x.productId,name:x.name,sku:x.sku,qty:x.qty,price:x.price,taxable:x.taxable})),disc:0,shipFee:0,vat,total:tot,pay:'cod',method:'cod',status:pr.status,log,at:now,paid:pr.status=='delivered',demo:true,demoBatch:B,...(pr.inv?{invId:iid,invNo:no}:{})};orders.push({id:no,data:o});
+  if(pr.inv)invs.push({id:iid,data:{no,type:'SALE',date:day,branchId:pr.wh,party:c.party,partyName:c.name,partyMobile:c.mobile,items:items.map(x=>({productId:x.productId,name:x.name,sku:x.sku,qty:x.qty,price:x.price,lp:x.price,dt:'v',dv:0,cost:x.cost,taxable:x.taxable})),subtotal:+sub.toFixed(2),discount:0,fees:[],feesTotal:0,tax:vat,total:tot,paid:pr.status=='delivered'?tot:0,method:'CASH',status:pr.confirm?'confirmed':'draft',log:[],att:[],note:'طلب الموقع التجريبي '+no,webOrder:no,demo:true,demoBatch:B,createdAt:now,createdBy:by,updatedAt:now,updatedBy:by}});}}
+ AI.stage='🛒 إنشاء '+orders.length+' طلب'+(pr.inv?' و'+invs.length+' فاتورة':'');try{aiRenderMsgs();}catch(e){}for(let i=0;i<orders.length;i+=100)await dbPutMany('weborder',orders.slice(i,i+100));for(let i=0;i<invs.length;i+=100)await dbPutMany('invoice',invs.slice(i,i+100));
+ if(pr.inv&&pr.confirm){const prods=await dbList('product');const rows=[];prods.forEach(p=>{if(dq[p._id])rows.push({id:p._id,data:Object.assign(stripMeta(p),{stock:(+p.stock||0)-dq[p._id]})});});for(let i=0;i<rows.length;i+=100)await dbPutMany('product',rows.slice(i,i+100));}
+ const L=await demoBatches();L.push({id:B,kind:'web',branch:'الموقع الإلكتروني',customers:newWC.length,existing:pr.ex.length,orders:orders.length,invoices:invs.length,total:r2(total),stock:(pr.inv&&pr.confirm)?dq:{},at:now,by,undone:false});await kvSet('demobatches',L);try{audLog&&audLog('demo_web',{info:B+' '+orders.length});}catch(e){}AI.stage='';
+ return {batch:B,orders:orders.length,invoices:invs.length,new_customers:newWC.length,existing_customers:pr.ex.length,total:r2(total),status:(WS_STATUS[pr.status]||[pr.status])[0],note:'كل السجلات موسومة «تجريبي» بالرقم '+B+' وأرقامها DEMO-… ولا تدخل الفوترة الإلكترونية. للتراجع: «ألغِ طلبات الموقع التجريبية»'};}
+// undo also removes web orders / web customers of a batch
+try{const _duES=demoUndo;demoUndo=async function(a){if(ST.role!='owner')return {error:'للمالك فقط'};const L0=await demoBatches();let open=L0.filter(b=>!b.undone);if(a.kind)open=open.filter(b=>(b.kind||'pos')==a.kind);
+  const targets=a.batch?open.filter(b=>b.id.toLowerCase()==String(a.batch).toLowerCase()):(a.all?open:open.slice(-1));if(!targets.length)return {error:a.kind=='web'?'لا توجد طلبات موقع تجريبية قائمة':'لا توجد عمليات بيع تجريبي قائمة'};
+  const extra={};for(const b of targets){const O=(await dbList('weborder')).filter(x=>x.demoBatch==b.id);for(const o of O){try{await dbDel('weborder',o._id);}catch(e){}}const W=(await dbList('webcust').catch(()=>[])).filter(x=>x.demoBatch==b.id);for(const w of W){try{await dbDel('webcust',w._id);}catch(e){}}extra[b.id]={orders_removed:O.length,web_customers_removed:W.length};}
+  const r=await _duES.call(this,Object.assign({},a,{batch:targets.length==1?targets[0].id:a.batch,all:targets.length>1?true:a.all}));(r.undone||[]).forEach(u=>Object.assign(u,extra[u.batch]||{}));return r;};}catch(e){}
+try{Object.assign(AI_TOOLS,{demo_web_orders:{l:'طلبات تجريبية للموقع (للمالك)',w:true,d:'للمالك فقط وبصفة تجريبية: ينشئ customers عميل موقع (الحاليون أولًا ثم عملاء تجريبيون بأرقام 05991…) وطلبات من الموقع لكل منهم (orders_per_customer) من أصناف الموقع المتوفرة، مع فواتير بيع مرتبطة بكل طلب (invoices، افتراضي نعم) ومؤكدة (confirm). status حالة الطلبات: new|confirmed|preparing|shipped|delivered. كل السجلات قابلة للتراجع بـ demo_undo (kind=web).',
+  s:S_({customers:num('عدد العملاء'),orders_per_customer:num(''),include_existing:bool(''),invoices:bool('إنشاء فواتير بيع'),confirm:bool('تأكيد الفواتير'),status:{type:'string',enum:['new','confirmed','preparing','shipped','delivered']},category:str(''),in_stock_only:bool(''),date:str('')}),vis:()=>ST.role=='owner',p:()=>ST.role=='owner'?true:'هذا الإجراء للمالك فقط',
+  pre:async a=>{const pr=await wdPrepare(a);AID_PRE.set(a,{prep:pr});if(pr.error)return '⚠️ '+pr.error;return `🧪 طلبات تجريبية للموقع: ${pr.N} عميل (${Math.min(pr.ex.length,pr.N)} حالي + ${Math.max(0,pr.N-pr.ex.length)} تجريبي جديد) × ${pr.per} طلب\nمن ${pr.P.length} صنف معروض${a.in_stock_only!==false?' (حسب الرصيد المتاح)':''} • حالة الطلبات: ${(WS_STATUS[pr.status]||[pr.status])[0]}${pr.inv?'\nمع فاتورة بيع '+(pr.confirm?'مؤكدة':'محضرة')+' لكل طلب':''}\nكل السجلات موسومة «تجريبي» ويمكن التراجع عنها كاملة`;},
+  sum:a=>(AID_PRE.get(a)||{}).s||'طلبات تجريبية للموقع',f:async a=>{const P0=(AID_PRE.get(a)||{}).prep;if(P0&&P0.error)return {error:P0.error};return wdRun(a,P0);}}});
+ AI_TOOLS.demo_undo.s=S_({batch:str('رقم العملية'),all:bool('كل العمليات'),list:bool('عرض العمليات فقط'),kind:{type:'string',enum:['pos','web']}});}catch(e){console.warn('ES',e);}
+try{const _sysES=aiSystem;aiSystem=function(){return _sysES.apply(this,arguments)+`
+- «أنشئ N عميل وطلبات/فواتير بيع لهم من الموقع» (تجريبي للمالك فقط) → demo_web_orders، و«ألغِ طلبات الموقع التجريبية» → demo_undo بـ kind=web.`;};}catch(e){}
+function wdLocalParse(text){const raw=String(text),n=navNorm(raw);const web=/(الموقع|المتجر|اونلاين|الالكتروني|الاليكتروني|ويب)/.test(n);if(!web)return null;
+ if(/(الغ|الغي|الغاء|تراجع|احذف|امسح)/.test(n)&&/(تجريبي|وهمي)/.test(n)){const b=(raw.match(/\bW[A-Z0-9]{5,}\b/)||[])[0];return {tool:'demo_undo',args:Object.assign({kind:'web'},b?{batch:b}:{},/(كل|جميع)/.test(n)?{all:true}:{})};}
+ if(/(انشئ|انشاء|اعمل|سو|سوي|ولد|توليد|اضف|سجل)/.test(n)&&/(عميل|عملاء|زبون|زبائن)/.test(n)&&/(طلب|طلبات|فاتوره|فواتير|بيع|مبيعات)/.test(n)){const nm=(n.match(/(\d+)\s*(عميل|زبون)/)||n.match(/(\d+)/)||[])[1];const per=(n.match(/(\d+)\s*(طلب|طلبات)\s*(لكل|ل\s*كل)/)||[])[1];
+  const st=/جديد/.test(n)?'new':/(قيد\s*التجهيز|تجهيز)/.test(n)?'preparing':/(تم\s*الشحن|مشحون)/.test(n)?'shipped':/(مؤكد|تاكيد)/.test(n)&&!/تسليم/.test(n)?'confirmed':'delivered';
+  return {tool:'demo_web_orders',args:{customers:nm?+nm:50,...(per?{orders_per_customer:+per}:{}),include_existing:!/بدون\s*(ال)?عملاء\s*(ال)?حاليين/.test(n),invoices:!/بدون\s*فواتير/.test(n),status:st}};}
+ return null;}
+try{const _alES=aiLocal;aiLocal=async function(text,files){try{if(!(files&&files.length)){const q=wdLocalParse(text);if(q){const say=t=>aiView({k:'a',text:t});const r=await aiExec({id:'L'+Date.now(),name:q.tool,args:q.args});
+  if(r.cancelled)say('تم الإلغاء.');else if(r.error)say('⚠️ '+r.error);
+  else if(q.tool=='demo_web_orders')say(`🧪 تم إنشاء طلبات الموقع التجريبية **${r.batch}**: ${r.orders} طلب (${r.status})${r.invoices?' و'+r.invoices+' فاتورة بيع':''} بإجمالي ${m(r.total)}\n• عملاء جدد تجريبيون: ${r.new_customers} • عملاء حاليون: ${r.existing_customers}\n${r.note}`);
+  else say('↩️ تم التراجع:\n'+(r.undone||[]).map(u=>`• ${u.batch}: حُذف ${u.orders_removed||0} طلب و${u.invoices_removed} فاتورة و${u.web_customers_removed||0} عميل موقع تجريبي (مع حساباتهم ${u.customers_removed})، وأُعيد رصيد ${u.stock_restored_items} صنف`).join('\n'));
+  try{aiRenderMsgs();}catch(e){}return;}}}catch(e){console.warn('wdLocal',e);}return _alES.apply(this,arguments);};}catch(e){}
 
 </script>
 </body>
