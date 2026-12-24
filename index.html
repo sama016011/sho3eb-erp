@@ -18374,6 +18374,15 @@ try{const _klTO=kdsLoad;kdsLoad=async function(first){await _klTO.apply(this,arg
   KDS.orders=(KDS.orders||[]).filter(x=>!String(x.i._id).startsWith('TO:')).concat(add).sort((a,b)=>a.t-b.t);const fresh=add.filter(o=>o.s=='new'&&!KDS.seen.has(o.i._id));fresh.forEach(o=>KDS.seen.add(o.i._id));if(!first&&fresh.length&&(KDS.cfg||{}).sound)kdsBeep();kdsDraw();}catch(e){}};
  const _ksTO=kdsSet;kdsSet=async function(id,s){if(String(id).startsWith('TO:')){const map={new:'new',prep:'prep',ready:'ready',served:'serving'};await toSet(String(id).slice(3),map[s]||s);return;}return _ksTO.apply(this,arguments);};}catch(e){}
 
+
+/* ===== EX-5: the foreign brand name column in brand export / template / import ===== */
+try{const _coExB=coExport,_coTpB=coTemplate,_coImB=coImport;
+ const brIdx=t=>t.hasCat?3:2;
+ coExport=function(){if(COACT!='brands')return _coExB.apply(this,arguments);const t=COTABS.find(x=>x.key==COACT);const head=[t.codeLabel,'اسم '+t.label];if(t.hasCat)head.push('التصنيف');head.push('اسم الماركة باللغة الأجنبية');const data=(CODATA[COACT]||[]).map(o=>{const r=[o.code,o.name];if(t.hasCat)r.push(o.cat||'');r.push(o.en||'');return r;});if(!data.length)return toast('لا توجد بيانات');csvDownload(t.label,[head,...data]);};
+ coTemplate=function(){if(COACT!='brands')return _coTpB.apply(this,arguments);const t=COTABS.find(x=>x.key==COACT);const head=[t.codeLabel,'اسم '+t.label];if(t.hasCat)head.push('التصنيف');head.push('اسم الماركة باللغة الأجنبية');csvDownload('نموذج_'+t.label,[head]);};
+ coImport=function(){if(COACT!='brands')return _coImB.apply(this,arguments);const t=COTABS.find(x=>x.key==COACT);const k=brIdx(t);pickCsv(rows=>{let a=0,u=0;runImport('استيراد '+t.label,rows,c=>(''+(c[1]!=null&&c[1]!==''?c[1]:c[0]||'')).trim(),c=>{const name=(''+(c[1]!=null&&c[1]!==''?c[1]:c[0]||'')).trim();const en=(''+(c[k]||'')).trim();const ex=(CODATA[COACT]||[]).find(o=>(o.name||'').trim()==name);if(ex){if(en){ex.en=en;u++;}return;}const o={code:(''+(c[0]||'')).trim()||coNextCode(COACT),name};if(t.hasCat)o.cat=(''+(c[2]||'')).trim();if(en)o.en=en;CODATA[COACT].push(o);a++;},()=>{coSave();drawCoTab();try{window._brEn=null;}catch(e){}toast('استُورد '+a+' ماركة'+(u?' وحُدِّث الاسم الأجنبي لـ '+u:''));});});};
+}catch(e){}
+
 </script>
 </body>
 </html>
