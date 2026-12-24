@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.23-EV';
+const BUILD='2026.12.24-EW';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -17952,7 +17952,10 @@ function cpHtmlCards(b){const out=[];const txt=s=>s.replace(/<[^>]+>/g,' ').repl
   for(const p of after.matchAll(/<(\w+)[^>]*class="([^"]*price[^"]*)"[^>]*>([\s\S]{0,300}?)<\/\1>/gi)){const c=p[2].toLowerCase();const v=num(p[3]);if(v==null||!(v>0))continue;if(/prev|old|compare|before|regular|strike|was|line-through/.test(c)){if(old==null)old=v;}else if(price==null)price=v;}
   if(price==null)continue;const hrefs=[...(before+after.slice(0,400)).matchAll(/href="([^"#]+)"/g)].map(x=>x[1]).filter(h=>!/login|wishlist|cart|javascript|auth/.test(h));out.push({name,price,old:old&&old>price?old:null,url:hrefs.length?hrefs[hrefs.length-1]:''});}
  return out;}
-try{const _cppEV=cpParse;cpParse=function(body,site){let r=_cppEV.apply(this,arguments);if((!r||!r.length)&&body&&body[0]=='<'){r=cpHtmlCards(body).map(x=>Object.assign(x,{url:x.url&&!/^http/.test(x.url)?cpBase(site.url)+(x.url[0]=='/'?'':'/')+x.url:x.url}));}return r||[];};}catch(e){}
+try{const _cppEV=cpParse;const uDec=t=>{t=String(t||'');if(!/\\u[0-9a-f]{4}/i.test(t))return t;try{return JSON.parse('"'+t.replace(/"/g,'\\"')+'"');}catch(e){return t.replace(/\\u([0-9a-f]{4})/gi,(m,h)=>String.fromCharCode(parseInt(h,16)));}};
+ cpParse=function(body,site){let r=(_cppEV.apply(this,arguments)||[]).map(x=>Object.assign(x,{name:uDec(x.name)}));if(body&&String(body).trim()[0]=='<'){const cards=cpHtmlCards(body).map(x=>Object.assign(x,{url:x.url&&!/^http/.test(x.url)?cpBase(site.url)+(x.url[0]=='/'?'':'/')+x.url:x.url}));
+  // the product grid is the most reliable source on HTML pages; embedded JSON fills in when there are no cards
+  if(cards.length>=r.length)r=cards;else if(cards.length){const seen=new Set(cards.map(c=>cpN(c.name)));r=cards.concat(r.filter(x=>!seen.has(cpN(x.name))));}}return r;};}catch(e){}
 function cpxBlocked(r){const b=String((r&&r.body)||'').slice(0,6000);return r&&(r.status==403||r.status==429||r.status==503)&&/التحقق البشري|captcha|cf-chl|Just a moment|Attention Required|human verification|Access denied/i.test(b);}
 cpDetect=async function(url){try{const [r]=await cpFetch([cpBase(url)]);const b=(r&&r.body)||'';if(cpxBlocked(r)&&/salla/i.test(b))return 'salla';if(/cdn\.shopify\.com|Shopify\.theme/i.test(b))return 'shopify';if(/zid-store|zidcdn|__zid|zid\.store|zid\.sa/i.test(b))return 'zid';if(/salla\.(sa|network)|cdn\.salla|salla-/i.test(b))return 'salla';if(/wp-content|woocommerce/i.test(b))return 'woo';return 'auto';}catch(e){return 'auto';}};
 cpRun=async function(quiet){const C=await cpCfg();if(!C.sites.length&&!C.web){if(!quiet)toast('أضف موقعًا منافسًا أولًا');return;}if(CPV.run)return;CPV.run=true;const upd=t=>{CPV.prog=t;const e=$('#cp_prog');if(e)e.textContent=t;};
@@ -17967,7 +17970,7 @@ cpRun=async function(quiet){const C=await cpCfg();if(!C.sites.length&&!C.web){if
    B.forEach(j=>{if(!j.web&&blocked.has(j.s.name)&&!live.includes(j)){const it=R.items[j.p._id]=R.items[j.p._id]||{pid:j.p._id,our:cpPriceOf(j.p),sites:{}};it.sites[j.s.name]={blocked:true};R.siteStat[j.s.name].blocked++;done++;}});
    live.forEach((j,k)=>{const r=res[k]||{};const it=R.items[j.p._id]=R.items[j.p._id]||{pid:j.p._id,our:cpPriceOf(j.p),sites:{}};
     if(j.web){const hits=[...String(r.body||'').matchAll(/result__a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,1200}?result__snippet[^>]*>([\s\S]*?)<\/a>/g)].slice(0,8);let bestW=null;hits.forEach(h=>{const t=(h[2]+' '+h[3]).replace(/<[^>]+>/g,' ');const mm=t.match(/([\d٠-٩]+(?:[.,][\d٠-٩]{1,2})?)\s*(?:ر\.?\s?س|ريال|SAR|SR)/i);if(!mm)return;const pr=cpNum(mm[1]);if(!(pr>0))return;if(cpxScore(j.p,j.P,{name:t,price:pr},it.our).s<0.5)return;let dom='';try{const u=decodeURIComponent((h[1].match(/uddg=([^&]+)/)||[])[1]||h[1]);dom=new URL(u).hostname.replace(/^www\./,'');}catch(e){}if(!bestW||pr<bestW.price)bestW={price:pr,site:dom||'ويب',approx:true};});if(bestW)it.sites['🌐 '+bestW.site]={price:bestW.price,approx:true};done++;return;}
-    const st=R.siteStat[j.s.name];if(cpxBlocked(r)){blocked.add(j.s.name);it.sites[j.s.name]={blocked:true};st.blocked++;done++;return;}if(!r.status||r.status>=500||r.err){st.err++;}else st.ok++;
+    const st=R.siteStat[j.s.name];if(/timeout|timed out|resolve|DNS/i.test(String(r.err||''))&&!j.retried){j.retried=true;pend.push(j);return;}if(cpxBlocked(r)){blocked.add(j.s.name);it.sites[j.s.name]={blocked:true};st.blocked++;done++;return;}if(!r.status||r.status>=500||r.err){st.err++;}else st.ok++;
     const cands=cpParse(r.body,j.s);const mt=cpMatch(j.p,cands,j.P);
     if(mt){it.sites[j.s.name]={price:+mt.price,old:mt.old&&mt.old>mt.price?+mt.old:null,url:mt.url||'',offer:!!(mt.old&&mt.old>mt.price),name:mt.name,score:mt.score,why:mt.why,by:j.Q[j.qi].k};st.found++;done++;}
     else if(j.qi+1<j.Q.length){j.qi++;pend.push(j);}else{done++;}});
