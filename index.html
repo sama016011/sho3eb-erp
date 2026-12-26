@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.26-FE';
+const BUILD='2026.12.26-FF';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -19514,6 +19514,42 @@ function aiHandsToggle(on){on=on==null?!AIV.on:on;const SR=aiSR();if(on&&!SR)ret
  start();toast('🗣️ المحادثة الصوتية مفعّلة — تحدّث بطلبك، وقل «نعم» لتنفيذ ما يقترحه المساعد، و«توقف» للإيقاف');aivSpeak('أنا أسمعك، تفضل');}
 (function(){try{const ob=new MutationObserver(()=>{const mic=document.getElementById('ai_mic');if(mic&&!document.getElementById('ai_hands')){mic.insertAdjacentHTML('afterend',`<button id="ai_hands" class="${mic.className}" type="button" title="محادثة صوتية بدون لمس (فهم وتنفيذ تلقائي)" onclick="aiHandsToggle()">🗣️</button>`);if(AIV.on)document.getElementById('ai_hands').classList.add('rec');}});ob.observe(document.body,{childList:true,subtree:true});}catch(e){}})();
 try{AI.autoSend=true;}catch(e){}
+
+
+/* ===== FF-1: reorder freeze — the price-list lookup scanned the whole pricing table for every branch row (millions of scans on big
+   companies). Indexed lookup + cached price calculation; the products loop also yields by count, never only by time ===== */
+function plIdx(){const rows=(typeof PR!='undefined'&&PR.rows)||[];if(window._plIdxSrc!==rows||window._plIdxN!==rows.length){const M=new Map();rows.forEach(x=>{if(!x)return;const k=(x.list||'')+'|'+(''+(x.bc==null?'':x.bc)).trim();if(!M.has(k))M.set(k,x);});window._plIdx=M;window._plIdxSrc=rows;window._plIdxN=rows.length;window._plCalc=new WeakMap();}return window._plIdx;}
+try{plCur=function(code,p){if(!p)return 0;if(!code)return +p.price||0;if(p.lp&&p.lp[code]!=null)return +p.lp[code];const bc=(''+(p.sku||'')).trim();if(!bc)return +p.price||0;const r=plIdx().get(code+'|'+bc);if(!r)return +p.price||0;let v=window._plCalc.get(r);if(v==null){try{v=+(+calcRow(r).fnt).toFixed(2);}catch(e){v=+p.price||0;}window._plCalc.set(r,v);}return v;};}catch(e){}
+function plHasList(code,p){if(!code)return (+p.price||0)>0;if(p.lp&&p.lp[code]!=null)return true;const bc=(''+(p.sku||'')).trim();return !!(bc&&plIdx().has(code+'|'+bc));}
+// pricing rules / exceptions lookups become constant-time too
+try{const _exFF=excMargin;excMargin=function(bc){if(!bc)return null;const E=(typeof PR!='undefined'&&PR.exceptions)||[];if(window._exSrc!==E||window._exN!==E.length){const M=new Map();E.forEach(x=>{const k=(x.bc||'').trim();if(k&&!M.has(k))M.set(k,+x.margin);});window._exIdx=M;window._exSrc=E;window._exN=E.length;}const v=window._exIdx.get((''+bc).trim());return v==null?null:v;};}catch(e){}
+try{const _rcFF=roCompute;roCompute=async function(){try{plIdx();}catch(e){}return _rcFF.apply(this,arguments);};}catch(e){}
+/* ===== FF-2: assistant — Arabic numbers in words (voice), implicit learning from rephrasing, suggestions when not understood ===== */
+const AR_NUMW={'صفر':0,'واحد':1,'واحده':1,'اثنين':2,'اثنان':2,'اتنين':2,'ثنين':2,'ثلاث':3,'ثلاثه':3,'تلاته':3,'تلات':3,'اربع':4,'اربعه':4,'خمس':5,'خمسه':5,'سته':6,'سبع':7,'سبعه':7,'ثمان':8,'ثماني':8,'ثمانيه':8,'تمانيه':8,'تسع':9,'تسعه':9,'عشر':10,'عشره':10,'احدعشر':11,'اثنعشر':12,'اطنعش':12,'عشرين':20,'ثلاثين':30,'تلاتين':30,'اربعين':40,'خمسين':50,'ستين':60,'سبعين':70,'ثمانين':80,'تمانين':80,'تسعين':90,'ميه':100,'مية':100,'مايه':100,'مائه':100,'مئه':100,'مئة':100,'مائة':100,'ميتين':200,'مئتين':200,'مائتين':200,'ثلاثميه':300,'ثلاثمائه':300,'تلتميه':300,'اربعميه':400,'اربعمائه':400,'خمسميه':500,'خمسمائه':500,'ستميه':600,'ستمائه':600,'سبعميه':700,'سبعمائه':700,'ثمانميه':800,'ثمانمائه':800,'تسعميه':900,'تسعمائه':900};
+const AR_MULT={'الف':1e3,'الاف':1e3,'آلاف':1e3,'الفين':2e3,'الفان':2e3,'مليون':1e6,'ملايين':1e6,'مليار':1e9};
+function arWordsToNum(text){const toks=String(text||'').split(/(\s+)/);const out=[];let i=0;
+ const nv=w=>{let x=navNorm(w).replace(/^و(?=\S{2,})/,'');if(AR_NUMW[x]!=null)return {k:'n',v:AR_NUMW[x]};if(AR_MULT[x]!=null)return {k:'m',v:AR_MULT[x],two:/ين$|ان$/.test(x)&&x!='ملايين'};if(/^عشر(?:ه)?$/.test(x))return {k:'n',v:10};return null;};
+ while(i<toks.length){const t=toks[i];if(!t.trim()){out.push(t);i++;continue;}const f=nv(t);if(!f){out.push(t);i++;continue;}
+  let total=0,cur=0,j=i,used=0;while(j<toks.length){const w=toks[j];if(!w.trim()){j++;continue;}const x=nv(w);if(!x)break;if(x.k=='n'){if(x.v==10&&cur>0&&cur<10)cur+=10;else cur+=x.v;}else{if(x.two){total+=x.v;cur=0;}else{total+=(cur||1)*x.v;cur=0;}}used=j;j++;}
+  const val=total+cur;let multi=false;for(let q=i+1;q<=used;q++)if(toks[q].trim())multi=true;let nx='';for(let q=used+1;q<toks.length;q++)if(toks[q].trim()){nx=navNorm(toks[q]);break;}const unit=/^(ريال|ر\.?س|رس|حبه|حبات|قطعه|قطع|كرتون|كرتونه|كراتين|علبه|علب|يوم|ايام|شهر|اشهر|سنه|سنوات|كيلو|لتر|متر|دولار|درهم|جنيه|نسخه|مره|بالمئه|٪|%)$/.test(nx);if(used>=i&&(val>0||f.v===0)&&(multi||unit||f.k=='m')){out.push(String(val));i=used+1;}else{out.push(t);i++;}}
+ return out.join('');}
+const AIX2={fail:null};
+try{const _alFF=aiLocal;aiLocal=async function(text,files){files=files||[];let t=String(text||'');const t2=arWordsToNum(t);if(t2!=t){t=t2;}
+ const n0=AI.view.length;await _alFF.call(this,t,files);const V=AI.view.slice(n0);const failed=aiFailed(V);const now=Date.now();
+ try{if(!files.length){const raw=navNorm(t.replace(/^[🎤🎙️]\s*/u,''));
+  if(failed){AIX2.fail={s:raw,at:now};const sug=(typeof aixNavSuggest=='function'?aixNavSuggest(raw):[]).slice(0,3);const L=await aiLexLoad();
+   AI.view.push({k:'t',ok:true,text:'💡 '+(sug.length?'هل تقصد فتح: '+sug.map(x=>'«'+x.n+'»').join(' أو ')+'؟ ':'')+'جرّب صياغة أخرى أو علّمني الكلمة: «تعلم: الكلمة = معناها». أمثلة: «مبيعات اليوم»، «رصيد صنف …»، «أنشئ سند قبض من … بمبلغ …»، «ترجم …»'});aiRenderMsgs();}
+  else if(AIX2.fail&&now-AIX2.fail.at<120000&&raw!=AIX2.fail.s){const A=AIX2.fail.s.split(' ').filter(w=>w.length>=3),B=new Set(raw.split(' '));const core=new Set(AI_CORE.map(navNorm));const L=await aiLexLoad();
+   const unk=A.filter(w=>!B.has(w)&&!core.has(w)&&!/^\d+$/.test(w)&&!L[w]);const nw=raw.split(' ').filter(w=>w.length>=3&&!new Set(A).has(w)&&!/^\d+$/.test(w));
+   if(unk.length&&unk.length<=2&&nw.length==unk.length){unk.forEach((w,i)=>{L[w]=nw[i];});await aiLexSave();AI.view.push({k:'t',ok:true,text:'🧠 تعلّمت من إعادة صياغتك: '+unk.map((w,i)=>`«${w}» = «${nw[i]}»`).join('، ')+' — سأفهمها مباشرة في المرة القادمة'});aiRenderMsgs();}AIX2.fail=null;}}}catch(e){}};}catch(e){}
+// hands-free: optional wake word so noise or side conversations are ignored
+try{const _vhFF=aiVoiceHandle;aiVoiceHandle=async function(t){const W=(localStorage.getItem('ai_wake')||'').trim();if(W){const n=navNorm(t),w=navNorm(W);if(!n.startsWith(w)&&!n.startsWith('يا '+w))return;t=t.replace(new RegExp('^\\s*(يا\\s*)?'+W.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i'),'').trim();if(!t){await aivSpeak('نعم، تفضل');return;}}return _vhFF.call(this,arWordsToNum(t));};}catch(e){}
+try{const _htFF=aiHandsToggle;aiHandsToggle=function(on){const was=AIV.on;const r=_htFF.apply(this,arguments);try{if(!was&&AIV.on&&!localStorage.getItem('ai_wake_asked')){localStorage.setItem('ai_wake_asked','1');setTimeout(()=>{const w=prompt('اختياري: كلمة تنبيه تبدأ بها أوامرك الصوتية حتى يتجاهل المساعد الكلام الجانبي (مثال: مساعد) — اتركها فارغة للاستماع لكل شيء:','');if(w!=null)localStorage.setItem('ai_wake',w.trim());},1500);}}catch(e){}return r;};}catch(e){}
+
+
+/* ===== FF-3: reorder refresh — errors are shown instead of a frozen progress message; timing of the last calculation ===== */
+try{const _rrFF=roRefresh;roRefresh=async function(){const t0=Date.now();try{await _rrFF.apply(this,arguments);const el=document.querySelector('#body .muted b');const s=((Date.now()-t0)/1000).toFixed(1);const info=document.querySelector('#rotabs+div.muted');if(info&&!info.querySelector('.ro-ms'))info.insertAdjacentHTML('beforeend',` • <span class="ro-ms">مدة الحساب ${s} ث${window._roInvN?' • '+window._roInvN.toLocaleString()+' مستند':''}</span>`);}
+ catch(e){console.error('reorder',e);const b=$('#robody');if(b)b.innerHTML=`<div class="card" style="border-inline-start:4px solid #dc2626"><b>⚠️ تعذّر إكمال حساب النواقص</b><div class="muted" style="margin:6px 0">${esc(e.message||String(e))}</div><button class="btn" onclick="roRefresh()">🔄 إعادة المحاولة</button></div>`;}};}catch(e){}
 
 </script>
 </body>
