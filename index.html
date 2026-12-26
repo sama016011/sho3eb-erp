@@ -19562,6 +19562,30 @@ try{const _rsvFG=roSharesSave;if(typeof _rsvFG=='function')roSharesSave=async fu
 /* FG-2: carton tab — per-item counts read from an index instead of scanning all rows for every listed item */
 try{(function(){const s=roCartonTab.toString();const a="const L=R.rows.filter(r=>r.pid==pid&&!r.isWh);";if(s.includes(a)){const s2=s.replace(a,"if(!R._byPid||R._byPidN!==R.rows.length){const M=new Map();R.rows.forEach(r=>{if(r.isWh)return;let l=M.get(r.pid);if(!l)M.set(r.pid,l=[]);l.push(r);});R._byPid=M;R._byPidN=R.rows.length;}const L=R._byPid.get(pid)||[];");roCartonTab=(0,eval)('('+s2+')');}})();}catch(e){console.warn('FG-2',e);}
 
+
+/* ===== FG-3: assistant spelling correction never touches names. Names after «باسم / اسمه / بعنوان …», quoted text and
+   customer/product names are protected; corrections only target command words; the original spelling (ة، أ…) is kept ===== */
+const AIX_FUNC='باسم بإسم بأسم اسم اسمه اسمها بعنوان المسمى يدعى تدعى جديد جديده جديدة شركه شركة مؤسسه مؤسسة مكتب محل مصنع مجموعه السيد الاستاذ الشيخ الدكتور المهندس ابو ام بن بنت عبد عبدالله محمد احمد علي الى إلى من في على عن مع او أو ثم لكل كل بعد قبل عند حتى غير بدون مثل كم كيف ماذا متى لماذا اين هل نعم لا لو اذا إذا ان أن انا انت هو هي نحن هم لي له لها لنا عندي عندنا ابغى ابي ابغي اريد أريد ممكن لو سمحت رجاء ضيف سجل كود كوّد تكويد رقم جوال هاتف جواله ايميل بريد عنوان مدينه حي شارع سجل تجاري ضريبي';
+const AIX_NAMEMK=/^(باسم|بإسم|بأسم|اسمه|اسمها|اسم|بعنوان|المسمى|المسماه|يدعى|تدعى|بأسمه)$/;
+const AIX_NAMESTOP=/^(رقم|برقم|ورقم|جوال|وجوال|جواله|هاتف|وهاتف|تلفون|ايميل|وايميل|بريد|في|فرع|بفرع|بمبلغ|مبلغ|بسعر|سعر|كميه|بكميه|حد|سجل|ضريبي|عنوان|وعنوان|مدينه|بمدينه|حي|نوعه|تصنيف|تصنيفه|ورصيد|رصيد|افتتاحي|حساب|واجعل|واجعله|ثم|و?ارسل|و?اعتمد)$/;
+function aixProtectMask(toks){const m=new Array(toks.length).fill(false);let inName=false,inQ=false;
+ for(let i=0;i<toks.length;i++){const raw=toks[i];const t=aixNorm(raw);if(/[«"“]/.test(raw))inQ=true;if(inQ){m[i]=true;if(/[»"”]/.test(raw.slice(1))||/[»"”]$/.test(raw))inQ=false;continue;}
+  if(/[A-Za-z]/.test(raw)){m[i]=true;continue;}
+  if(AIX_NAMEMK.test(t)){m[i]=true;inName=true;continue;}if(inName){if(AIX_NAMESTOP.test(t)||/[،,:؛\n]$/.test(toks[i-1]||'')){inName=false;}else{m[i]=true;continue;}}}
+ return m;}
+async function aixVocabT(){const V=await aixVocab();if(AIZ.tgt&&AIZ.tgtV===V)return AIZ;const T=new Map();const add=(s,w)=>{aixNorm(s).split(' ').forEach(x=>{if(x.length>=2&&!/^\d+$/.test(x))T.set(x,(T.get(x)||0)+w);});};
+ add(AIX_BASE,50);try{add(String(aiLocal).match(/[ء-ي ]{3,}/g).join(' '),5);}catch(e){}try{NAV.forEach(g=>{add(g.grp,8);g.items.forEach(i=>add(i[1],8));});}catch(e){}
+ const K=new Set(V.keys());aixNorm(AIX_FUNC).split(' ').forEach(w=>K.add(w));try{const L=await aiLexLoad();Object.keys(L||{}).forEach(w=>K.add(navNorm(w)));}catch(e){}try{Object.keys(AI_DIAL||{}).forEach(w=>K.add(navNorm(w)));}catch(e){}
+ const byLen={};T.forEach((f,w)=>{(byLen[w.length]||(byLen[w.length]=[])).push([w,f]);});AIZ.tgt=T;AIZ.tgtK=K;AIZ.tgtLen=byLen;AIZ.tgtV=V;return AIZ;}
+function aixBest2(t,byLen){const L=t.length;const max=L<=3?0:L<=6?1:2;if(!max)return null;let best=null,bd=max+1,bf=0;
+ for(let l=L-max;l<=L+max;l++){const arr=byLen[l];if(!arr)continue;for(const [w,f] of arr){if(w[0]!=t[0])continue;const d=aixDL(t,w,max);if(d==2&&(w[w.length-1]!=t[L-1]||f<8))continue;if(d<bd||(d==bd&&f>bf)){bd=d;best=w;bf=f;}}}return bd<=max?best:null;}
+aixFix=async function(text){const Z=await aixVocabT();const K=Z.tgtK,byLen=Z.tgtLen;const src=String(text||'');const toks=src.split(/\s+/).filter(Boolean);const mask=aixProtectMask(toks);const ch=[];
+ const out=toks.map((raw,i)=>{if(mask[i])return raw;const t=aixNorm(raw);if(!t||t.includes(' ')||t.length<3||/\d/.test(t)||!/[ء-ي]/.test(t)||K.has(t))return raw;
+  for(const p of AIX_PRE){if(t.startsWith(p)&&t.length-p.length>=2&&K.has(t.slice(p.length)))return raw;}
+  let b=aixBest2(t,byLen);if(!b){for(const p of AIX_PRE){if(t.startsWith(p)&&t.length-p.length>=4){const r=aixBest2(t.slice(p.length),byLen);if(r){b=p+r;break;}}}}
+  if(b&&b!=t){ch.push([t,b]);return raw.replace(/[ء-ي\u064B-\u0652ـآأإؤئةى]+/,b);}return raw;});
+ return {text:ch.length?out.join(' '):src,changes:ch};};
+
 </script>
 </body>
 </html>
