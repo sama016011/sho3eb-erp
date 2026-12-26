@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.26-FF';
+const BUILD='2026.12.27-FG';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -19550,6 +19550,17 @@ try{const _htFF=aiHandsToggle;aiHandsToggle=function(on){const was=AIV.on;const 
 /* ===== FF-3: reorder refresh — errors are shown instead of a frozen progress message; timing of the last calculation ===== */
 try{const _rrFF=roRefresh;roRefresh=async function(){const t0=Date.now();try{await _rrFF.apply(this,arguments);const el=document.querySelector('#body .muted b');const s=((Date.now()-t0)/1000).toFixed(1);const info=document.querySelector('#rotabs+div.muted');if(info&&!info.querySelector('.ro-ms'))info.insertAdjacentHTML('beforeend',` • <span class="ro-ms">مدة الحساب ${s} ث${window._roInvN?' • '+window._roInvN.toLocaleString()+' مستند':''}</span>`);}
  catch(e){console.error('reorder',e);const b=$('#robody');if(b)b.innerHTML=`<div class="card" style="border-inline-start:4px solid #dc2626"><b>⚠️ تعذّر إكمال حساب النواقص</b><div class="muted" style="margin:6px 0">${esc(e.message||String(e))}</div><button class="btn" onclick="roRefresh()">🔄 إعادة المحاولة</button></div>`;}};}catch(e){}
+
+
+/* ===== FG-1: reorder freeze — the share of each branch was recomputed over ALL rows for every new item × branch
+   (new items now get rows in every branch, so this became billions of steps). Shares are computed once per calculation. ===== */
+try{const _rsFG=roShares;roShares=function(R){R=R||window._RO;if(!R||!R.rows)return _rsFG.apply(this,arguments);const cfg=R.cfg||window._roCfg||{};let key;try{key=R.rows.length+'|'+JSON.stringify(cfg.shares||{})+'|'+(window._branches||[]).length+'|'+(R.at||0);}catch(e){return _rsFG.call(this,R);}
+ const C=window._roShC;if(C&&C.R===R&&C.key===key)return C.v;const v=_rsFG.call(this,R);window._roShC={R,key,v};return v;};}catch(e){}
+try{const _rsvFG=roSharesSave;if(typeof _rsvFG=='function')roSharesSave=async function(){window._roShC=null;return _rsvFG.apply(this,arguments);};}catch(e){}
+
+
+/* FG-2: carton tab — per-item counts read from an index instead of scanning all rows for every listed item */
+try{(function(){const s=roCartonTab.toString();const a="const L=R.rows.filter(r=>r.pid==pid&&!r.isWh);";if(s.includes(a)){const s2=s.replace(a,"if(!R._byPid||R._byPidN!==R.rows.length){const M=new Map();R.rows.forEach(r=>{if(r.isWh)return;let l=M.get(r.pid);if(!l)M.set(r.pid,l=[]);l.push(r);});R._byPid=M;R._byPidN=R.rows.length;}const L=R._byPid.get(pid)||[];");roCartonTab=(0,eval)('('+s2+')');}})();}catch(e){console.warn('FG-2',e);}
 
 </script>
 </body>
