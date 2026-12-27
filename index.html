@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.27-FL';
+const BUILD='2026.12.27-FM';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -6590,18 +6590,18 @@ scMove=async function(id,resume){const job0=resume?mvJob():null;const to=job0?jo
  try{
   if(job.stage=='freeze'){P(0,1,'إيقاف الشركة مؤقتًا…');await mvRetry('الإيقاف',()=>rpc('erp_company_server_set',{_token:ST.token,_id:id,_code:'MOVING'}),P);
    if(src.code!='S1')await mvRetry('الإيقاف',()=>sx('erp_srv_import',{_part:'setcode',_rows:{code:'MOVING'}}),P);job.stage='base';mvJobSave(job);}
-  if(job.stage=='base'){P(0,1,'نسخ بيانات الشركة والمستخدمين…');
+  if(job.stage=='base'){P(0,1,'تهيئة السيرفر الهدف (حذف أي نسخة قديمة عليه)…');await srvPurgeBatched(tgt,id,n=>P(0,1,'تهيئة السيرفر الهدف — حُذف '+n+' سجل قديم'));
+   P(0,1,'نسخ بيانات الشركة والمستخدمين…');
    const comp=await mvRetry('بيانات الشركة',()=>sx('erp_srv_export',{_part:'company'}),P);if(!comp)throw new Error('الشركة غير موجودة على السيرفر الحالي');
    Object.assign(comp,{link:c.link||comp.link,name:c.name||comp.name,max_users:c.max_users||comp.max_users||null,server_code:'MOVING'});
    await mvRetry('بيانات الشركة',()=>tx('erp_srv_import',{_part:'company',_rows:comp}),P);
    const users=await mvRetry('المستخدمين',()=>sx('erp_srv_export',{_part:'users'}),P);await mvRetry('المستخدمين',()=>tx('erp_srv_import',{_part:'users',_rows:users||[]}),P);job.users=(users||[]).length;
-   P(0,1,'تهيئة السيرفر الهدف (حذف أي نسخة قديمة عليه)…');await srvPurgeBatched(tgt,id,n=>P(0,1,'تهيئة السيرفر الهدف — حُذف '+n+' سجل قديم'));
    job.total=((await mvRetry('العدّ',()=>sx('erp_srv_export',{_part:'count'}),P))||{}).docs||0;job.off=0;job.stage='docs';mvJobSave(job);}
   if(job.stage=='docs'){const total=job.total;
    while(job.off<total){const rows=await mvRetry('قراءة السجلات',()=>sx('erp_srv_export',{_part:'docs',_offset:job.off,_limit:200}),P);if(!rows||!rows.length)break;
     await mvRetry('كتابة السجلات',()=>tx('erp_srv_import',{_part:'docs',_rows:rows}),P);job.off+=rows.length;if(job.off%2000<200)mvJobSave(job);P(job.off,total,'سجل '+job.off+' من '+total+(resume?' (استئناف)':''));}
    job.stage='verify';mvJobSave(job);}
-  if(job.stage=='verify'){P(job.total,job.total,'التحقق من اكتمال النسخ…');const a=(await mvRetry('التحقق',()=>sx('erp_srv_export',{_part:'count'}),P))||{},b=(await mvRetry('التحقق',()=>tx('erp_srv_export',{_part:'count'}),P))||{};
+  if(job.stage=='verify'){P(job.total,job.total,'التحقق من اكتمال النسخ…');try{const u2=await sx('erp_srv_export',{_part:'users'});const b0=(await tx('erp_srv_export',{_part:'count'}))||{};if((b0.users||0)<(u2||[]).length){const cp=await sx('erp_srv_export',{_part:'company'});if(cp){Object.assign(cp,{link:c.link||cp.link,name:c.name||cp.name,server_code:'MOVING'});await tx('erp_srv_import',{_part:'company',_rows:cp});}await tx('erp_srv_import',{_part:'users',_rows:u2||[]});}}catch(x){}const a=(await mvRetry('التحقق',()=>sx('erp_srv_export',{_part:'count'}),P))||{},b=(await mvRetry('التحقق',()=>tx('erp_srv_export',{_part:'count'}),P))||{};
    if((b.docs||0)<(a.docs||0))throw new Error('التحقق فشل: السجلات على الهدف '+(b.docs||0)+' والأصل '+(a.docs||0));if((b.users||0)<(a.users||0))throw new Error('التحقق فشل: المستخدمون على الهدف '+(b.users||0)+' والأصل '+(a.users||0));
    job.total=a.docs||0;job.stage='switch';mvJobSave(job);}
   if(job.stage=='switch'){P(job.total,job.total,'تفعيل السيرفر الجديد…');
@@ -19976,6 +19976,18 @@ try{const _alFL=aiLocal;aiLocal=async function(text,files){files=files||[];const
    (cRows.length?`\n\n**أكثر العملاء شراءً له:**\n`+cRows.map(([k,o],i)=>`${i+1}. ${pn(k)} — ${n2(o.q)} (${m(o.v)})`).join('\n'):'')+(X.length?'':'\n\nلا توجد مبيعات لهذا الصنف في هذه الفترة.');
   aiView({k:'a',text:txt});aiView({k:'s',items:['رصيد صنف '+(p.sku||p.name),'مبيعات صنف '+(p.sku||p.name)+' الشهر الماضي','قارنه مع الطلب السابق']});return;}catch(e){console.warn('FL-2',e);}}
  return _alFL.apply(this,arguments);};}catch(e){}
+
+
+/* ===== FM-1: choose the server when creating a company — the company is created, then moved to the chosen server
+   automatically with the same verified move (it is empty, so it takes seconds) ===== */
+(function(){try{new MutationObserver(()=>{const n=document.getElementById('nc_name');if(!n||document.getElementById('nc_server')||!n.closest('.grid2'))return;const g=n.closest('.grid2');
+ const opts=(typeof SERVERS!='undefined'?SERVERS:[]).filter(x=>x.code!='MOVING').map(x=>`<option value="${esc(x.code)}" ${x.code=='S1'?'selected':''} ${x.online||x.code=='S1'?'':'disabled'}>${x.online||x.code=='S1'?'🟢':'🔴'} ${esc(x.code)} — ${esc(x.name||'')}${x.online||x.code=='S1'?'':' (غير متصل)'}</option>`).join('')||'<option value="S1">S1 — السيرفر الرئيسي</option>';
+ g.insertAdjacentHTML('beforeend',`<div><label>السيرفر الذي تعمل عليه الشركة</label><select id="nc_server">${opts}</select><div class="muted" style="font-size:11px">تُنشأ الشركة ثم تُنقل تلقائيًا للسيرفر المختار مع التحقق.</div></div>`);}).observe(document.body,{childList:true,subtree:true});}catch(e){}})();
+async function scMoveTo(id,code){await scLoadList();const c=SUPER.find(x=>x.id==id);if(!c)throw new Error('لم تظهر الشركة في القائمة بعد');if((c.server_code||'S1')==code)return;
+ let h=document.getElementById('mv_to_auto');if(h)h.remove();document.body.insertAdjacentHTML('beforeend',`<select id="mv_to" style="display:none" data-auto="1"><option value="${esc(code)}" selected>${esc(code)}</option></select>`);
+ const oc=window.confirm;window.confirm=()=>true;try{await scMove(id);}finally{window.confirm=oc;document.querySelectorAll('#mv_to[data-auto]').forEach(x=>x.remove());}}
+try{const _rpcFM=rpc;rpc=async function(fn,args){let code=null;if(fn=='erp_company_create2'){const s=$('#nc_server');code=s?s.value:null;}const r=await _rpcFM.apply(this,arguments);
+ try{if(fn=='erp_company_create2'&&r&&r.id&&code&&code!='S1'){const id=r.id,nm=args&&args._company;setTimeout(async()=>{try{toast('🚚 نقل «'+(nm||'')+'» إلى '+code+'…');await scMoveTo(id,code);}catch(e){alertBox('⚠️ أُنشئت الشركة على السيرفر الرئيسي، لكن تعذّر نقلها إلى '+code+':\n'+e.message+'\nيمكنك نقلها من زر 🖥️ بجانب الشركة.');}},2500);}}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
