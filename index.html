@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.27-FJ';
+const BUILD='2026.12.27-FL';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -4969,8 +4969,8 @@ function brShow(kind,type){const br=ST.cache.brandco||{};const arr=kind=='ret'?b
 function printDoc(title,body,opt){opt=opt||{};const P=printCfg();const br=ST.cache.brandco||{};const co=ST.company||{};const th=P.paper=='80mm';const pc=P.color||'#0f766e';const tpl=P.tpl||'classic';const CT=th?null:printCustomFor(opt.type);
  const terms=P.showTerms&&opt.type&&P.terms[opt.type]?`<div class="terms"><b>الشروط والأحكام:</b><br>${esc(P.terms[opt.type]).replace(/\n/g,'<br>')}</div>`:'';
  const wm=P.watermark&&opt.status&&opt.status!='confirmed'?`<div class="wm">${opt.status=='void'?'ملغى':'مسودة'}</div>`:'';
- const head=th?`<div style="text-align:center">${P.logo&&co.logo?`<img src="${co.logo}" style="max-height:50px"><br>`:''}<b style="font-size:15px">${esc(br.legalName||co.name||'')}</b><div class="s">${esc([br.address,br.phone].filter(Boolean).join(' • '))}</div>${br.taxNo?`<div class="s">الرقم الضريبي: ${esc(br.taxNo)}</div>`:''}${br.crNo?`<div class="s">س.ت: ${esc(br.crNo)}</div>`:''}</div>`
-  :`<div class="top"><div>${P.logo&&co.logo?`<img src="${co.logo}" style="max-height:70px;max-width:180px">`:''}</div><div style="text-align:center;flex:1"><h2>${esc(br.legalName||co.name||'')}</h2>${br.subtitle?`<div class="s">${esc(br.subtitle)}</div>`:''}<div class="s">${esc([br.address,br.phone,br.email,br.website].filter(Boolean).join(' • '))}</div></div><div class="s" style="text-align:left;min-width:150px">${br.taxNo?`الرقم الضريبي<br><b dir="ltr">${esc(br.taxNo)}</b><br>`:''}${br.crNo?`السجل التجاري<br><b dir="ltr">${esc(br.crNo)}</b>`:''}</div></div>`;
+ const head=th?`<div style="text-align:center">${P.logo&&co.logo?`<img src="${co.logo}" style="max-height:50px"><br>`:''}<b style="font-size:15px">${esc(br.legalName||co.name||'')}</b>${(ST.company&&ST.company.name_en)?`<div class="s" dir="ltr" style="font-weight:700">${esc(ST.company.name_en)}</div>`:''}<div class="s">${esc([br.address,br.phone].filter(Boolean).join(' • '))}</div>${br.taxNo?`<div class="s">الرقم الضريبي: ${esc(br.taxNo)}</div>`:''}${br.crNo?`<div class="s">س.ت: ${esc(br.crNo)}</div>`:''}</div>`
+  :`<div class="top"><div>${P.logo&&co.logo?`<img src="${co.logo}" style="max-height:70px;max-width:180px">`:''}</div><div style="text-align:center;flex:1"><h2>${esc(br.legalName||co.name||'')}</h2>${(ST.company&&ST.company.name_en)?`<div class="s" dir="ltr" style="font-weight:700;font-size:13px">${esc(ST.company.name_en)}</div>`:''}${br.subtitle?`<div class="s">${esc(br.subtitle)}</div>`:''}<div class="s">${esc([br.address,br.phone,br.email,br.website].filter(Boolean).join(' • '))}</div></div><div class="s" style="text-align:left;min-width:150px">${br.taxNo?`الرقم الضريبي<br><b dir="ltr">${esc(br.taxNo)}</b><br>`:''}${br.crNo?`السجل التجاري<br><b dir="ltr">${esc(br.crNo)}</b>`:''}</div></div>`;
  const ftxt=P.footer||br.footer;const showFoot=ftxt&&brShow('foot',opt.type||'REPORT');const ret=br.returnPolicy&&brShow('ret',opt.type||'REPORT')?`<div class="terms"><b>سياسة الإرجاع والاستبدال:</b><br>${esc(br.returnPolicy).replace(/\n/g,'<br>')}</div>`:'';
  const html=`<html dir="rtl"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
   @page{size:${th?'80mm auto':P.paper=='A5'?'A5':(opt.landscape?'A4 landscape':'A4')};margin:${th?'3mm':'12mm'}}*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;font-size:${th?11:P.font}px;color:#1b2430;margin:0;padding:${th?'0':'4px'};--pc:${pc};-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -19844,6 +19844,138 @@ try{const _alFJ=aiLocal;aiLocal=async function(text,files){files=files||[];const
    if(last&&(AICX_PERIOD.test(n)||(AICX_PARAM.test(n)&&n.split(' ').length<=6))){const q=aixMerge(aixNorm(last.q.split(' ← ')[0]),n.replace(/^(نفس الشي|نفس الطلب|ونفسه|ونفس|نفس)\s*/,''));if(q&&q!=n){await runEngine(q);return;}}
   }catch(e){console.warn('aicx',e);}}
  const n0=AI.view.length;await _alFJ.apply(this,arguments);try{if(!files.length&&raw){const V=AI.view.slice(n0);if(!aiFailed(V))aicxRegister(raw,V);}}catch(e){}};}catch(e){}
+
+
+/* ===== FK-1: super panel — server «details & check» window: its buttons move to the top as icons, one close button only,
+   and the ✖ close icon works even after the window content is rebuilt ===== */
+document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('.mx-close');if(b){e.preventDefault();closeM();}},true);
+function svdIconBar(){const mb=$('#mbox');if(!mb)return;const bar=[...mb.querySelectorAll('.bar')].filter(b=>[...b.querySelectorAll('button')].some(x=>/إعادة الفحص/.test(x.textContent))).pop();if(!bar)return;
+ [...bar.querySelectorAll('button')].forEach(btn=>{const t=btn.textContent.trim();if(/^(إغلاق|اغلاق|close)$/i.test(t)){btn.remove();return;}if(btn.dataset.ic)return;const m=t.match(/^((?:\p{Extended_Pictographic}|\p{Emoji_Presentation})\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*)\s*(.*)$/u);if(m&&m[2]){btn.title=m[2];btn.setAttribute('aria-label',m[2]);btn.textContent=m[1];btn.dataset.ic=1;btn.style.cssText+='font-size:18px;padding:6px 10px;min-width:40px';}});
+ if(!bar.dataset.top){bar.dataset.top=1;bar.style.cssText='margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;position:sticky;top:-1px;z-index:3;background:var(--card,var(--bg,#fff));padding:6px 0;border-bottom:1px solid var(--line,#e5e7eb)';const h=mb.querySelector('h3');if(h)h.insertAdjacentElement('afterend',bar);else mb.insertBefore(bar,mb.firstChild.nextSibling);}
+ mb.querySelectorAll('.mx-close').forEach((b,i)=>{if(i)b.remove();});}
+try{const _svdFK=svDetails;svDetails=async function(code){const r=await _svdFK.apply(this,arguments);try{svdIconBar();setTimeout(svdIconBar,1500);setTimeout(svdIconBar,4000);}catch(e){}return r;};}catch(e){}
+
+/* ===== FK-2: company foreign (English) name — entered when creating / editing the company in the super panel, shown read-only
+   in the company settings; the Arabic and foreign names can be changed from the super panel only ===== */
+async function coMetaMerge(id,patch){let m={};try{m=await rpc('erp_company_meta_get',{_company:id})||{};}catch(e){}delete m._at;Object.assign(m,patch);await rpc('erp_company_meta_set',{_token:ST.token,_company:id,_meta:m});return m;}
+(function(){try{new MutationObserver(()=>{const n=document.getElementById('nc_name');if(n&&!document.getElementById('nc_name_en')&&n.closest('.grid2')){const d=n.closest('div');d.insertAdjacentHTML('afterend','<div><label>اسم الشركة باللغة الأجنبية</label><input id="nc_name_en" dir="ltr" placeholder="Company name in English"></div>');}}).observe(document.body,{childList:true,subtree:true});}catch(e){}})();
+try{const _rpcFK=rpc;rpc=async function(fn,args){const r=await _rpcFK.apply(this,arguments);try{if(fn=='erp_company_create2'&&r&&r.id){const en=(($('#nc_name_en')||{}).value||'').trim();if(en)await coMetaMerge(r.id,{name_en:en}).catch(e=>toast('⚠️ لم يُحفظ الاسم الأجنبي: '+e.message));}}catch(e){}return r;};}catch(e){}
+try{const _sceFK=scEdit;scEdit=function(id){const r=_sceFK.apply(this,arguments);try{const n=$('#ce_name');if(n&&!$('#ce_name_en')){n.insertAdjacentHTML('afterend','<label style="margin-top:8px">اسم الشركة باللغة الأجنبية</label><input id="ce_name_en" dir="ltr" placeholder="Company name in English">');rpc('erp_company_meta_get',{_company:id}).then(m=>{const e=$('#ce_name_en');if(e&&m&&m.name_en)e.value=m.name_en;e&&(e.dataset.v=(m&&m.name_en)||'');}).catch(()=>{});}}catch(e){}return r;};}catch(e){}
+try{const _scesFK=scEditSave;scEditSave=async function(id){const e=$('#ce_name_en');const en=e?e.value.trim():null;const old=e?e.dataset.v||'':'';const r=await _scesFK.apply(this,arguments);try{if(en!=null&&en!==old)await coMetaMerge(id,{name_en:en});}catch(x){toast('⚠️ لم يُحفظ الاسم الأجنبي: '+x.message);}return r;};}catch(e){}
+async function coNameEn(){if(ST.company&&ST.company.name_en!=null&&Date.now()-(ST.company._enAt||0)<300000)return ST.company.name_en;try{const m=await mrpc('erp_company_meta_get',{_company:ST.company.id});ST.company.name_en=(m&&m.name_en)||'';ST.company._enAt=Date.now();try{sessionSave();}catch(e){}}catch(e){}return (ST.company&&ST.company.name_en)||'';}
+try{const _stFK=PAGES.settings;PAGES.settings=async function(){const r=await _stFK.apply(this,arguments);try{const n=$('#s_coname');if(n&&!$('#s_coname_en')){n.readOnly=true;n.style.background='var(--bg2)';n.title='يُعدَّل من واجهة المشرف فقط';const box=n.closest('div');box.insertAdjacentHTML('afterend',`<div><label>اسم الشركة باللغة الأجنبية</label><input id="s_coname_en" dir="ltr" readonly style="background:var(--bg2)" title="يُعدَّل من واجهة المشرف فقط" value="${esc(ST.company.name_en||'')}" placeholder="—"></div>`);box.insertAdjacentHTML('beforeend','<div class="muted" style="font-size:11px">🔒 اسم الشركة (العربي والأجنبي) يُعدَّل من واجهة المشرف فقط</div>');coNameEn().then(v=>{const e=$('#s_coname_en');if(e)e.value=v||'';});}}catch(e){}return r;};}catch(e){}
+try{const _ssFK=saveSettings;saveSettings=async function(){const n=$('#s_coname');if(n)n.value=ST.company.name;return _ssFK.apply(this,arguments);};}catch(e){}
+
+/* ===== FK-3: phone apps — the signed-in user is shown on the main screen of every phone app ===== */
+function appUserChip(){try{if(!ST.appMode||!ST.user)return;const t=document.getElementById('top');if(!t||document.getElementById('app_user'))return;const nm=ST.user.name||ST.user.username;t.insertAdjacentHTML('beforeend',`<span id="app_user" class="pill" title="المستخدم الحالي: ${esc(ST.user.username)}" style="background:var(--bg2);font-size:12px;white-space:nowrap;margin-inline-start:auto">👤 ${esc(nm)}${nm!=ST.user.username?` <span class="muted">(${esc(ST.user.username)})</span>`:''}</span>`);}catch(e){}}
+(function(){try{new MutationObserver(()=>{if(ST.appMode&&ST.user&&!document.getElementById('app_user'))appUserChip();}).observe(document.body,{childList:true,subtree:true});}catch(e){}})();
+
+/* ===== FK-4: phone receiving & stock count — the branch/warehouse list holds only the warehouses the user may RECEIVE into
+   (transfer target / purchase receipt permissions); «إنشاء تحويل» uses the warehouses the user may transfer FROM ===== */
+function mrPermSet(pairs){const L=pairs.map(([t,s])=>allowedBranches(t,s));if(L.every(x=>x==null))return null;return [...new Set(L.filter(Boolean).flat())];}
+mrUserBranches=async function(mode){try{if(typeof cxLoad=='function'&&!ST.purchcfg)await cxLoad();}catch(e){}const bs=await dbList('branch');window._branches=bs;ST.cache.branch=bs;
+ let ids=mode=='source'?mrPermSet([['TRANSFER','source']]):mrPermSet([['TRANSFER','target'],['RECEIVE','target']]);
+ if(!ids&&!(ST.role=='owner'||ST.role=='manager')){try{const e=(await dbList('hr_emp')).find(x=>x.username==ST.user.username||x.user==ST.user.username);if(e&&e.branchId)ids=[e.branchId];}catch(e){}}
+ return srSortBr(bs.filter(b=>b.active!==false&&(!ids||ids.includes(b._id))));};
+try{const _mntFK=mrNewTransfer;mrNewTransfer=async function(){const src=await mrUserBranches('source');if(!src.length)return toast('لا تملك صلاحية التحويل من أي مستودع');
+ const go2=bid=>{MR.branch=bid;return _mntFK.apply(this,[]);};if(src.length==1||src.some(b=>b._id==MR.branch)&&src.length==1)return go2(src[0]._id);
+ window._mrSrcGo=go2;openM(`<h3>➕ إنشاء تحويل — المستودع المحوَّل منه</h3><div style="display:grid;gap:8px">${src.map(b=>`<button class="btn ${b._id==MR.branch?'g':'o'}" style="text-align:start;padding:12px" onclick="closeM();window._mrSrcGo('${b._id}')">🏬 ${esc(b.name)}</button>`).join('')}</div><div class="muted" style="font-size:12px;margin-top:8px">تظهر المستودعات المسموح لك التحويل منها فقط.</div>`);};}catch(e){}
+
+/* ===== FK-5: assistant — «حوّل نواقص فرع الريان من المستودع الرئيسي» creates a transfer document with the branch shortages
+   (branch orders from the warehouse in «النواقص والطلب»), after a confirmation that lists the items ===== */
+function aiBrVariants(b){const n=aixNorm(b.name||'');const v=new Set([n]);const s=n.replace(/^(فرع|مستودع|مخزن|المستودع|المخزن)\s+/,'');if(s.length>=3)v.add(s);if(b.code)v.add(aixNorm(b.code));return [...v].filter(x=>x&&x.length>=2);}
+function aiBrMentions(text,bs){const s=' '+aixNorm(text).replace(/(^|\s)(لل|ل|ب|و|من)(?=(فرع|مستودع|مخزن|المستودع|المخزن)\s)/g,'$1$2 ').replace(/(^|\s)(لل)(?=\S{3,})/g,'$1ال')+' ';const out=[];
+ bs.forEach(b=>{let best=null;aiBrVariants(b).forEach(v=>{let i=s.indexOf(' '+v+' ');if(i<0){const j=s.indexOf(' ل'+v+' ');if(j>=0)i=j;}if(i>=0&&(!best||v.length>best.v.length))best={i,v};});if(best){const before=s.slice(Math.max(0,best.i-22),best.i);out.push({b,i:best.i,from:/(^|\s)من(\s+(فرع|مستودع|مخزن|المستودع|المخزن))?\s*$/.test(before)});}});
+ out.sort((a,b)=>a.i-b.i);return out.filter((x,k)=>!out.some((y,j)=>j!=k&&y.i<=x.i&&aixNorm(y.b.name).length>aixNorm(x.b.name).length&&aixNorm(y.b.name).includes(aixNorm(x.b.name))));}
+async function trShortPlan(a){const bs=await dbList('branch');window._branches=bs;const find=q=>{if(!q)return null;const M=aiBrMentions(q,bs);if(M.length)return M[0].b;const n=aixNorm(q);return bs.find(b=>aixNorm(b.name).includes(n))||null;};
+ const to=typeof a.to_branch=='object'?a.to_branch:find(a.to_branch);if(!to)return {error:'لم أجد الفرع «'+(a.to_branch||'')+'». الفروع: '+bs.map(b=>b.name).join('، ')};
+ AI.stage='⏳ حساب نواقص '+to.name+'…';try{aiRenderMsgs();}catch(e){}await roCompute(false);roAllocate();const R=window._RO;AI.stage='';
+ const from=a.from_branch?(typeof a.from_branch=='object'?a.from_branch:find(a.from_branch)):bs.find(b=>b._id==R.cfg.mainWh);if(!from)return {error:'حدد المستودع المصدر (من أي مستودع؟)'};if(from._id==to._id)return {error:'المستودع المصدر هو نفس الفرع المطلوب التحويل إليه'};
+ const L=R.rows.filter(r=>r.bid==to._id&&(r.alloc||0)>0).map(r=>{let q=+r.alloc;if(from._id!=R.cfg.mainWh){const src=srBranchRow(r.p,R.each[r.pid],from._id,R.defB);q=Math.min(q,Math.max(0,+src.avail||0));}return {r,q:+q.toFixed(3)};}).filter(x=>x.q>0);
+ let open=[];try{const inv=await dbList('invoice');open=inv.filter(i=>i.type=='TRANSFER'&&i.toBranch==to._id&&i.fromBranch==from._id&&!/^(confirmed|void|cancelled|rejected)$/.test(i.status||'draft')&&R.at&&(+i.createdAt||0)>=(R.at-6e5));}catch(e){}
+ if(open.length){const P={};open.forEach(i=>(i.items||[]).forEach(x=>{if(x.productId)P[x.productId]=(P[x.productId]||0)+(+x.qty||0);}));L.forEach(x=>{x.q=+Math.max(0,x.q-(P[x.r.pid]||0)).toFixed(3);});}
+ const L2=L.filter(x=>x.q>0);L.length=0;L2.forEach(x=>L.push(x));
+ return {open,to,from,L,qty:L.reduce((s,x)=>s+x.q,0),value:L.reduce((s,x)=>s+x.q*(+x.r.p.cost||0),0),at:R.at};}
+function trShortText(pl){return (pl.open&&pl.open.length?`ℹ️ خُصمت كميات التحويل المفتوح ${pl.open.map(i=>i.no).join('، ')} حتى لا تتكرر\n`:'')+`من: ${pl.from.name}\nإلى: ${pl.to.name}\nعدد الأصناف: ${pl.L.length} • إجمالي الكمية: ${n2(pl.qty)} • التكلفة التقديرية: ${m(pl.value)}\n`+pl.L.slice(0,8).map(x=>`• ${x.r.name||x.r.p.name} — ${n2(x.q)}`).join('\n')+(pl.L.length>8?`\n… و${pl.L.length-8} صنفًا آخر`:'');}
+AI_TOOLS.transfer_from_shortages={l:'سند تحويل بنواقص فرع',w:true,d:'ينشئ سند تحويل (مسودة تمر بسير الموافقات) بنواقص فرع من المستودع الرئيسي أو من مستودع محدد، حسب «طلبيات الفروع من المستودع» في النواقص والطلب. to_branch: الفرع المطلوب، from_branch: المستودع المصدر (افتراضي المستودع الرئيسي)، preview=true للمعاينة فقط.',
+ s:S_({to_branch:str('الفرع المطلوب التحويل إليه'),from_branch:str('المستودع المصدر (اختياري)'),preview:bool('')},['to_branch']),
+ p:a=>!canDoc('create','TRANSFER')?'لا تملك صلاحية إنشاء التحويلات':true,
+ sum:a=>'إنشاء سند تحويل بالنواقص (مسودة)\n'+(a._plan?trShortText(a._plan):`إلى: ${a.to_branch}${a.from_branch?' — من: '+a.from_branch:''}`),
+ f:async a=>{const pl=a._plan||await trShortPlan(a);if(pl.error)return pl;if(!pl.L.length)return {ok:true,count:0,message:`لا توجد نواقص لفرع «${pl.to.name}» متاحة في «${pl.from.name}» حاليًا`};
+  if(a.preview)return {preview:true,summary:trShortText(pl)};if(!whBranch('TRANSFER','source',pl.from._id))return {error:'التحويل من «'+pl.from.name+'» غير مسموح لك'};
+  const u=ST.user.username,stamp=nowDate()+' '+nowTime();const no=await nextNo('TRANSFER','');
+  const items=pl.L.map(x=>{const p=x.r.p||{};return {productId:x.r.pid,name:p.name||x.r.name,sku:p.sku||x.r.sku||'',code:p.code||x.r.code||'',qty:x.q,received:x.q,cost:+p.cost||0,taxPct:p.taxable!==false?(+ST.tax||0):0};});
+  const id=await dbPut('invoice','',{no,type:'TRANSFER',date:today(),fromBranch:pl.from._id,toBranch:pl.to._id,branchId:pl.to._id,status:'draft',items,note:'تحويل نواقص الفرع — المساعد الذكي',log:[{action:'create',label:'إنشاء من نواقص الفرع (المساعد الذكي)',user:u,when:stamp}],createdBy:u,createdAt:Date.now(),updatedBy:u,updatedAt:Date.now()});
+  return {ok:true,no,id,count:items.length,qty:pl.qty,from:pl.from.name,to:pl.to.name};}};
+function trShortIntent(t){const s=aixNorm(t);if(!/(حول|حولي|حولها|تحويل|انقل|نقل|اعمل تحويل|سوي تحويل|سند تحويل|اصدر|جهز|ارسل|اصرف|زود|زودي|غذي|عبي)/.test(s))return false;return /(نواقص|النواقص|طلبيه|طلبيات|احتياج|احتياجات|المطلوب|الناقص|الطلبيه)/.test(s);}
+try{const _alFK5=aiLocal;aiLocal=async function(text,files){files=files||[];const raw=String(text||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'').trim();
+ if(!files.length&&raw&&trShortIntent(raw)&&!/(كم|اعرض|عرض|ما هي|ماهي|وش|ايش)\s/.test(aixNorm(raw).slice(0,6)+' ')){try{const bs=await dbList('branch');const M=aiBrMentions(raw,bs);const fromM=M.find(x=>x.from);const toM=M.find(x=>!x.from&&(!fromM||x.b._id!=fromM.b._id));
+  if(!toM){aiView({k:'a',text:'🔁 لأي فرع أحوّل النواقص؟ مثال: «حوّل نواقص فرع '+((bs.find(b=>!/مستودع/.test(b.name))||bs[0]||{}).name||'…')+' من المستودع الرئيسي»'});aiView({k:'s',items:bs.filter(b=>!fromM||b._id!=fromM.b._id).slice(0,4).map(b=>'حوّل نواقص '+b.name)});return;}
+  const a={to_branch:toM.b,from_branch:fromM?fromM.b:null};const pl=await trShortPlan(a);if(pl.error){aiView({k:'a',text:'⚠️ '+pl.error});return;}
+  if(!pl.L.length){aiView({k:'a',text:pl.open&&pl.open.length?`ℹ️ نواقص فرع «${pl.to.name}» مغطاة بتحويل مفتوح لم يُعتمد بعد: ${pl.open.map(i=>i.no).join('، ')} — لم أنشئ تحويلًا مكررًا.`:`✅ لا توجد نواقص لفرع «${pl.to.name}» متاحة في «${pl.from.name}» حاليًا (حسب آخر حساب للنواقص${pl.at?' '+fmtDT(pl.at):''}).`});return;}
+  a._plan=pl;const r=await aqRunTool('transfer_from_shortages',a);if(r&&r.cancelled)return;if(r&&r.error){aiView({k:'a',text:'⚠️ '+r.error});return;}
+  if(r&&r.no){aiView({k:'a',text:`✅ أنشأت سند التحويل **${r.no}** (مسودة) من «${r.from}» إلى «${r.to}» — ${r.count} صنف، إجمالي الكمية ${n2(r.qty)}. يمر الآن بسير الموافقات.`});aiView({k:'s',items:['افتح التحويلات','اطبع سند التحويل '+r.no]});}return;}catch(e){aiView({k:'a',text:'⚠️ '+(e.message||e)});return;}}
+ return _alFK5.apply(this,arguments);};}catch(e){}
+
+
+/* ===== FK-6: assistant re-reads the WHOLE conversation before every message — it keeps the latest branch, item, customer,
+   supplier and period mentioned anywhere in the chat (your messages and its answers) and resolves references such as
+   «نفس الفرع / هذا الصنف / العميل نفسه / رصيده / مبيعاتها / كشف حسابه / نواقصه / نفس الفترة» ===== */
+const AICE={};
+function aiceStripName(s){return String(s||'').replace(/[«»"“”]/g,'').replace(/\s+(في|من|الى|إلى|على|عن|مع|بمبلغ|بسعر|بكميه|بكمية|كم|و|ثم|لو|اذا)(\s.*)?$/,'').trim();}
+function aiceScan(){const bs=window._branches||(ST.cache&&ST.cache.branch)||[];const E={},order=[];const set=(k,v)=>{v=aiceStripName(v);if(!v||(v.length<2&&!/^\d+$/.test(v))||/^(نفس|هذا|هذه|ذلك|المذكور|الحالي|جديد|جديده|واحد)$/.test(v))return;E[k]=v;const i=order.indexOf(k);if(i>=0)order.splice(i,1);order.push(k);};
+ AI.view.forEach(v=>{if(v.k!='u'&&v.k!='a'&&!(v.k=='t'&&v.ok))return;const raw=String(v.text||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'');if(!raw)return;const n=aixNorm(raw);let m;
+  // branch
+  if(v.k=='u'&&typeof aiBrMentions=='function'&&bs.length){const M=aiBrMentions(raw,bs);if(M.length)set('branch',M[M.length-1].b.name);}
+  // item
+  if((m=raw.match(/(?:الصنف|صنف|المنتج|منتج|رصيد|سعر)\s*«([^»]{1,60})»/)))set('product',m[1]);else if(v.k=='u'&&(m=n.match(/(?:^|\s)(?:الصنف|صنف|المنتج|منتج|باركود)\s+((?!نفس|هذا|المذكور)\S+(?:\s+\S+){0,3})/)))set('product',m[1]);
+  // customer / supplier
+  if((m=raw.match(/(?:العميل|عميل|للعميل)\s*«([^»]{2,60})»/)))set('customer',m[1]);else if(v.k=='u'&&(m=n.match(/(?:^|\s)(?:العميل|عميل|للعميل|لعميل)\s+(?:باسم\s+|اسمه\s+)?((?!نفس|هذا|المذكور|جديد)\S+(?:\s+\S+){0,3})/)))set('customer',m[1]);
+  if((m=raw.match(/(?:المورد|مورد|للمورد)\s*«([^»]{2,60})»/)))set('supplier',m[1]);else if(v.k=='u'&&(m=n.match(/(?:^|\s)(?:المورد|مورد|للمورد|لمورد)\s+(?:باسم\s+|اسمه\s+)?((?!نفس|هذا|المذكور|جديد)\S+(?:\s+\S+){0,3})/)))set('supplier',m[1]);
+  // period
+  if(v.k=='u'&&(m=n.match(/(اليوم|امس|البارحه|هذا الاسبوع|الاسبوع الماضي|هذا الشهر|الشهر الماضي|هذه السنه|السنه الماضيه|الربع الماضي|هذا الربع|من \S+ الى \S+|اخر \d+ (?:يوم|ايام|اسبوع|اسابيع|شهر|اشهر))/)))E.period=m[1];});
+ E.order=order;Object.assign(AICE,{E,at:Date.now()});return E;}
+function aicePhrase(E,k){const v=E[k];if(!v)return '';if(k=='branch')return /^(فرع|مستودع|مخزن|المستودع|المخزن)/.test(aixNorm(v))?v:'فرع '+v;if(k=='product')return /^(صنف|منتج)\s/.test(v)?v:'صنف '+v;if(k=='customer')return 'العميل '+v;if(k=='supplier')return 'المورد '+v;return v;}
+function aiceResolve(raw){const E=aiceScan();let t=' '+raw+' ';const used=[];const rep=(re,k)=>{if(!E[k])return;t=t.replace(re,(all,pre)=>{used.push(k);return (pre||' ')+aicePhrase(E,k)+' ';});};
+ const W='(?:نفس|هذا|هذه|ذلك|ذاك|تلك)';
+ rep(new RegExp('(\\s|^)(?:ل|ب|من\\s)?'+W+'\\s+(?:ال)?(?:فرع|مستودع|مخزن)(?=\\s)|(\\s|^)(?:ال)?(?:فرع|مستودع|مخزن)\\s+(?:نفسه|ذاته|المذكور|هذا|السابق)(?=\\s)','g'),'branch');
+ rep(new RegExp('(\\s|^)'+W+'\\s+(?:ال)?(?:صنف|منتج)(?=\\s)|(\\s|^)(?:ال)?(?:صنف|منتج)\\s+(?:نفسه|ذاته|المذكور|هذا|السابق)(?=\\s)','g'),'product');
+ rep(new RegExp('(\\s|^)'+W+'\\s+(?:ال)?عميل(?=\\s)|(\\s|^)(?:ال)?عميل\\s+(?:نفسه|ذاته|المذكور|هذا|السابق)(?=\\s)','g'),'customer');
+ rep(new RegExp('(\\s|^)'+W+'\\s+(?:ال)?مورد(?=\\s)|(\\s|^)(?:ال)?مورد\\s+(?:نفسه|ذاته|المذكور|هذا|السابق)(?=\\s)','g'),'supplier');
+ if(E.period)t=t.replace(/(\s|^)(?:نفس|لنفس|بنفس)\s+(?:ال)?(?:فتره|فترة|مده|مدة|تاريخ|التاريخ|الفتره|المده)(?=\s)/g,(a,p)=>{used.push('period');return (p||' ')+E.period+' ';});
+ // attached pronouns on known nouns → the most recent fitting entity
+ const last=ks=>{for(let i=E.order.length-1;i>=0;i--)if(ks.includes(E.order[i]))return E.order[i];return null;};
+ const NOUNS=[[/(\s|^)(رصيد|كميه|كمية|سعر|تكلفه|تكلفة|حركه|حركة|باركود|كود|صلاحيه|صلاحية)(ه|ها)(?=\s)/g,['product']],[/(\s|^)(مبيعات|مشتريات|مرتجعات|ارباح|أرباح|مخزون|جرد)(ه|ها)(?=\s)/g,['branch','product','customer','supplier']],[/(\s|^)(نواقص|طلبيه|طلبية|طلبيات|احتياج|احتياجات)(ه|ها)(?=\s)/g,['branch']],[/(\s|^)(كشف حساب|حساب|رصيد حساب|مديونيه|مديونية|فواتير|ديون|مستحقات)(ه|ها)(?=\s)/g,['customer','supplier']]];
+ NOUNS.forEach(([re,ks])=>{t=t.replace(re,(all,p,noun)=>{const k=last(ks);if(!k)return all;used.push(k);return (p||' ')+noun+' '+aicePhrase(E,k)+' ';});});
+ t=t.replace(/\s+/g,' ').trim();return {text:t,used:[...new Set(used)],E};}
+try{const _alFK6=aiLocal;aiLocal=async function(text,files){files=files||[];try{const raw=String(text||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'').trim();if(!files.length&&raw&&AI.view.length>1&&!window._aiceIn){const R=aiceResolve(raw);if(R.used.length&&R.text!=raw){const v=aiView({k:'t',text:'🧠 من سياق المحادثة: «'+R.text+'»'});v.ok=true;window._aiceIn=1;try{return await aiLocal.call(this,R.text,files);}finally{window._aiceIn=0;}}}}catch(e){console.warn('aice',e);}return _alFK6.apply(this,arguments);};}catch(e){}
+// the LLM path also gets a compact context line built from the whole conversation
+try{if(typeof aiSystem=='function'){const _asysFK=aiSystem;aiSystem=function(){let s=_asysFK.apply(this,arguments);try{const E=aiceScan();const L=[['branch','الفرع'],['product','الصنف'],['customer','العميل'],['supplier','المورد'],['period','الفترة']].filter(([k])=>E[k]).map(([k,l])=>l+': '+E[k]);const T=(typeof AICX!='undefined'?AICX.topics:[]).slice(-6).map((x,i)=>(i+1)+') '+x.title);if(L.length||T.length)s+='\n\nسياق المحادثة الحالي (اقرأه قبل كل رد واربط به الطلب الجديد؛ الضمائر مثل «نفسه/هذا/رصيده» تعود لآخر ما ذُكر): '+L.join(' • ')+(T.length?'\nالطلبات السابقة: '+T.join(' | '):'');}catch(e){}return s;};}}catch(e){}
+
+
+/* ===== FL-1: the foreign company name is loaded once after login (used in settings and printed headers) ===== */
+try{const _saFL=screenApp;screenApp=function(){const r=_saFL.apply(this,arguments);try{if(ST.token&&!ST.isSuper&&ST.company&&ST.company.id&&ST.company.name_en==null&&!window._coEnL){window._coEnL=1;coNameEn();}}catch(e){}return r;};}catch(e){}
+
+/* ===== FL-2: assistant — sales of ONE item: «مبيعات صنف X هذا الشهر / لفرع … / كم بعنا من …» → quantity, value, cost, profit,
+   invoices, per-branch table and top customers; several matches → choice chips ===== */
+function aiFindProducts(q){const P=(AIPX.prod||[]).filter(p=>p.active!==false);const n=aixNorm(q);if(!n)return [];const raw=String(q).trim();
+ let L=P.filter(p=>p.sku==raw||p.code==raw||(p.barcodes||[]).includes(raw));if(L.length)return L;L=P.filter(p=>aixNorm(p.name)==n);if(L.length)return L;
+ const ws=n.split(' ').filter(Boolean);L=P.filter(p=>{const pn=' '+aixNorm(p.name)+' ';return ws.every(w=>/^\d+$/.test(w)?pn.includes(' '+w+' '):pn.includes(w));});return L.slice(0,30);}
+function aiProdSalesIntent(t){const n=aixNorm(t);const m=n.match(/(?:^|\s)(?:مبيعات|مبيع|كم بيع|كم بعنا|كم بعت|كم انباع|كميه مبيعات|كمية مبيعات|المباع|حركه بيع|حركة بيع|اداء|أداء)\s+(?:من\s+)?(?:ال)?(?:صنف|منتج|باركود)\s+(.+)$/)||n.match(/(?:^|\s)كم\s+(?:بعنا|بعت|بيع|انباع)\s+من\s+(?:ال)?(?:صنف\s+|منتج\s+)?(.+)$/);if(!m)return null;
+ let rest=m[1];const cut=rest.search(/\s(?:في|خلال|هذا|هذه|الشهر|الاسبوع|اليوم|امس|البارحه|السنه|الربع|من تاريخ|لفرع|بفرع|فرع|للفرع|بالفرع|اخر|حسب)(\s|$)/);const prod=(cut>0?rest.slice(0,cut):rest).trim();return prod?{prod,rest:cut>0?rest.slice(cut):''}:null;}
+try{const _alFL=aiLocal;aiLocal=async function(text,files){files=files||[];const raw=String(text||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'').trim();const I=!files.length&&raw?aiProdSalesIntent(raw):null;
+ if(I){try{await aiPartyIdxLoad();const L=aiFindProducts(I.prod);if(!L.length)return _alFL.apply(this,arguments);
+  if(L.length>1){aiView({k:'a',text:`🔎 وجدت ${L.length} صنفًا يطابق «${I.prod}» — أيها تقصد؟`});aiView({k:'s',items:L.slice(0,6).map(p=>'مبيعات صنف '+(p.sku||p.name)+(I.rest?' '+I.rest.trim():''))});return;}
+  const p=L[0];const per=aqPeriod(raw,'month');const bs=await dbList('branch');const M=aiBrMentions(I.rest||'',bs);const br=M.length?M[0].b:null;
+  const S=await aiSalesLines(per.from,per.to,br?br._id:'');const X=S.lines.filter(l=>l.pid==p._id);const docs=new Set();S.docs.forEach(d=>{if((d.items||[]).some(it=>it.productId==p._id))docs.add(d._id);});
+  const q=X.reduce((s,l)=>s+l.qty,0),v=X.reduce((s,l)=>s+l.amt,0),c=X.reduce((s,l)=>s+l.cost,0);const byB={},byC={};X.forEach(l=>{const b=byB[l.br||'']||(byB[l.br||'']={q:0,v:0});b.q+=l.qty;b.v+=l.amt;if(l.party){const k=byC[l.party]||(byC[l.party]={q:0,v:0});k.q+=l.qty;k.v+=l.amt;}});
+  let parties=[];try{parties=AIPX.P||await dbList('party');}catch(e){}const pn=id=>{const x=parties.find(z=>z._id==id);return x?x.name:'—';};
+  const bRows=Object.entries(byB).sort((a,b)=>b[1].v-a[1].v);const cRows=Object.entries(byC).sort((a,b)=>b[1].v-a[1].v).slice(0,5);
+  const txt=`**مبيعات «${p.name}»**${p.sku?' ('+p.sku+')':''} — ${per.label||(dstr(per.from)+' إلى '+dstr(per.to))}${br?' — '+br.name:''}:\n- الكمية المباعة (صافي بعد المرتجعات): **${n2(q)}**\n- قيمة المبيعات: **${m(v)}**${c?`\n- التكلفة: ${m(c)} • الربح التقديري: **${m(v-c)}**${v?` (هامش ${((v-c)/v*100).toFixed(1)}%)`:''}`:'\n- التكلفة: غير مسجلة في فواتير هذه الفترة'}\n- عدد الفواتير: ${docs.size}${q?` • متوسط سعر البيع: ${m(v/q)}`:''}`+
+   (bRows.length>1||(!br&&bRows.length)?`\n\n| الفرع | الكمية | القيمة |\n|---|---|---|\n`+bRows.map(([b,o])=>`| ${branchName(b)||'—'} | ${n2(o.q)} | ${m(o.v)} |`).join('\n'):'')+
+   (cRows.length?`\n\n**أكثر العملاء شراءً له:**\n`+cRows.map(([k,o],i)=>`${i+1}. ${pn(k)} — ${n2(o.q)} (${m(o.v)})`).join('\n'):'')+(X.length?'':'\n\nلا توجد مبيعات لهذا الصنف في هذه الفترة.');
+  aiView({k:'a',text:txt});aiView({k:'s',items:['رصيد صنف '+(p.sku||p.name),'مبيعات صنف '+(p.sku||p.name)+' الشهر الماضي','قارنه مع الطلب السابق']});return;}catch(e){console.warn('FL-2',e);}}
+ return _alFL.apply(this,arguments);};}catch(e){}
 
 </script>
 </body>
