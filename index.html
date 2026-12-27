@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.27-FG';
+const BUILD='2026.12.27-FJ';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -19585,6 +19585,265 @@ aixFix=async function(text){const Z=await aixVocabT();const K=Z.tgtK,byLen=Z.tgt
   let b=aixBest2(t,byLen);if(!b){for(const p of AIX_PRE){if(t.startsWith(p)&&t.length-p.length>=4){const r=aixBest2(t.slice(p.length),byLen);if(r){b=p+r;break;}}}}
   if(b&&b!=t){ch.push([t,b]);return raw.replace(/[ء-ي\u064B-\u0652ـآأإؤئةى]+/,b);}return raw;});
  return {text:ch.length?out.join(' '):src,changes:ch};};
+
+
+/* ===== FH-1: «📊 ملخص مبيعات الفروع» in point of sale — enabled from the company settings. A cashier supervisor sees his
+   branch only; owner/manager and the users chosen in the settings can choose all branches. Day picker (today by default),
+   every POS shift of the day with cash/card/transfer/other, opening & closing time, totals; Excel, PDF, print, التواصل,
+   WhatsApp and e-mail ===== */
+var BSV={date:null,branch:''};
+const BS_PM={CASH:'نقد',CARD:'شبكة',TRANSFER:'تحويل',CREDIT:'آجل',POINTS:'نقاط ولاء',WALLET:'محفظة',GIFT:'بطاقة هدية',COUPON:'قسيمة',STC:'STC Pay',APPLE:'Apple Pay',TAMARA:'تمارا',TABBY:'تابي',MADA:'مدى'};
+function bsCfg(){return (ST.posx&&ST.posx.bsum)||{};}
+function bsAccessSync(){const X=bsCfg();if(!X.on||!ST.user)return null;const me=ST.user.username;if(ST.role=='owner'||ST.role=='manager'||(X.users||[]).includes(me))return {all:true};
+ const cs=window._bsCash||window._sessCash||window._odCash||[];const sup=cs.filter(c=>c.username==me&&c.supervisor).map(c=>c.branchId||'');return sup.length?{all:false,br:[...new Set(sup)]}:null;}
+async function bsAccess(){if(!ST.posx||!Object.keys(ST.posx).length)await posxLoad();try{window._bsCash=await getCashiers();}catch(e){}return bsAccessSync();}
+try{(function(){const g=NAV.find(x=>x.items&&x.items.some(i=>i[0]=='posday'));if(g&&!g.items.some(i=>i[0]=='posbsum')){const k=g.items.findIndex(i=>i[0]=='posday');g.items.splice(k+1,0,['posbsum','ملخص مبيعات الفروع','📊']);}})();}catch(e){}
+try{const _csBS=canSee;canSee=function(key){if(key=='posbsum')return !!bsAccessSync();return _csBS.apply(this,arguments);};}catch(e){}
+try{const _goBS=go;go=function(p){if(p=='posbsum'&&ST.posApp){const f=window._paFree;window._paFree=true;try{return _goBS.apply(this,arguments);}finally{window._paFree=f;}}return _goBS.apply(this,arguments);};}catch(e){}
+// button inside the POS screen
+try{const _rpBS=renderPos;renderPos=function(){const r=_rpBS.apply(this,arguments);try{const t=$('#top');if(t&&!$('#bsum_btn')&&bsAccessSync())t.insertAdjacentHTML('beforeend',` <button id="bsum_btn" class="btn o s" title="ملخص مبيعات الفروع" onclick="go('posbsum')">📊 ملخص الفروع</button>`);}catch(e){}return r;};}catch(e){}
+try{getCashiers().then(c=>{window._bsCash=c;}).catch(()=>{});}catch(e){}
+async function bsData(){const A=await bsAccess();if(!A)return null;const d=BSV.date==null?today():BSV.date;
+ const [ss0,invs,bs]=await Promise.all([dbList('possession'),dbList('invoice'),dbList('branch')]);ST.cache.branch=bs;window._branches=bs;
+ const allowed=A.all?null:new Set(A.br);let br=BSV.branch;if(!A.all){if(!br||!allowed.has(br))br=A.br[0]||'';}
+ const ss=ss0.filter(s=>+s.date==d&&(allowed?allowed.has(s.branchId||''):true)&&(!br||(s.branchId||'')==br));const ids=new Set(ss.map(s=>s._id));
+ const pos=invs.filter(i=>(i.type=='POS'||i.type=='POSRETURN')&&(i.sessionId?ids.has(i.sessionId):+i.date==d));
+ const order=new Map(srSortBr(bs).map((b,i)=>[b._id,i]));ss.sort((a,b)=>((order.get(a.branchId||'')??999)-(order.get(b.branchId||'')??999))||((a.openedAt||0)-(b.openedAt||0)));
+ const PM=new Set(['CASH','CARD','TRANSFER']);const rows=ss.map(s=>{const g=sessStats(s,pos);const mine=pos.filter(i=>posInSess(i,s));const pm={};mine.forEach(i=>{const sg=i.type=='POSRETURN'?-1:1;invPayParts(i).forEach(p=>{const k=p.m||'CASH';pm[k]=(pm[k]||0)+sg*(+p.a||0);if(!PM.has(k))PM.add(k);});});
+  return {s,g,pm,branch:branchName(s.branchId),open:s.openedAt||null,close:s.closedAt||null,st:s.closed?docStatusLabel(s.status||'draft'):'مفتوحة'};});
+ return {A,d,br,rows,PM:[...PM],bs:A.all?srSortBr(bs).filter(b=>b.active!==false):srSortBr(bs).filter(b=>allowed.has(b._id))};}
+const bsT=x=>x?new Date(x).toLocaleTimeString(LOC(),{hour:'2-digit',minute:'2-digit'}):'—';
+function bsCols(D){return [['no','اليومية'],['branch','الفرع'],['cashier','الكاشير'],['sup','المشرف'],['open','وقت الفتح'],['close','وقت الإغلاق'],['st','الحالة'],['n','الفواتير',2],['sales','المبيعات',1],['rn','المرتجعات (عدد)',2],['ret','المرتجعات',1],['net','الصافي',1],...D.PM.map(k=>['pm_'+k,BS_PM[k]||k,1]),['disc','الخصومات',1],['tax','الضريبة',1],['float','العهدة',1],['exp','المتوقع بالدرج',1],['counted','المعدود',1],['diff','الفرق',1]];}
+function bsRowVals(D,r){const g=r.g,s=r.s;const o={no:s.no||'—',branch:r.branch,cashier:sessCashierLbl(s),sup:s.supervisorName||'',open:bsT(r.open),close:bsT(r.close),st:r.st,n:g.n,sales:g.sales,rn:g.rn,ret:g.ret,net:g.net,disc:g.disc,tax:g.tax,float:+s.cash||0,exp:g.expected,counted:s.closed?(+s.countedCash||0):null,diff:s.closed?(+s.diff||0):null};D.PM.forEach(k=>o['pm_'+k]=r.pm[k]||0);return o;}
+function bsSum(D,L){const t={};bsCols(D).forEach(([k,,n])=>{if(n)t[k]=L.reduce((a,r)=>a+(+bsRowVals(D,r)[k]||0),0);});return t;}
+function bsMatrix(D){const C=bsCols(D);const out=[];const push=(o,lbl)=>out.push(C.map(([k,,n],i)=>i==0&&lbl?lbl:(n?(o[k]==null?'':+(+o[k]).toFixed(2)):(o[k]==null?'':o[k]))));
+ const groups=[...new Set(D.rows.map(r=>r.s.branchId||''))];groups.forEach(b=>{const L=D.rows.filter(r=>(r.s.branchId||'')==b);L.forEach(r=>push(bsRowVals(D,r)));if(groups.length>1)push(Object.assign({branch:branchName(b)},bsSum(D,L)),'إجمالي الفرع');});
+ if(D.rows.length)push(Object.assign({branch:groups.length>1?'كل الفروع':branchName(groups[0])},bsSum(D,D.rows)),'الإجمالي العام');return {head:C.map(c=>c[1]),rows:out};}
+function bsTitle(D){return 'ملخص مبيعات الفروع — '+dstr(D.d)+' — '+(D.br?branchName(D.br):'كل الفروع');}
+PAGES.posbsum=async function(){const back=`<button class="btn o" onclick="go('pos')">🛒 نقطة البيع</button>`;
+ const D=await bsData();if(!D){const X=bsCfg();return page('📊 ملخص مبيعات الفروع',back,`<div class="card" style="max-width:560px;margin:6vh auto;text-align:center"><div style="font-size:44px">⛔</div><h3>${X.on?'هذه الواجهة متاحة لمشرف الكاشير ومن تُتاح لهم فقط':'ملخص مبيعات الفروع غير مفعّل'}</h3><p class="muted">${X.on?'اربط المستخدم كـ «كاشير مشرف» لفرعه، أو أضفه في «الإعدادات ← نقاط البيع ← ملخص مبيعات الفروع».':'فعّله من «الإعدادات ← نقاط البيع ← 📊 ملخص مبيعات الفروع».'}</p></div>`);}
+ window._bsD=D;const M=bsMatrix(D);const C=bsCols(D);const T=bsSum(D,D.rows);
+ const brSel=D.A.all?`<select id="bs_br" style="width:auto" onchange="BSV.branch=this.value;PAGES.posbsum()"><option value="">كل الفروع</option>${D.bs.map(b=>`<option value="${b._id}" ${D.br==b._id?'selected':''}>${esc(b.name)}</option>`).join('')}</select>`:`<select id="bs_br" style="width:auto" ${D.bs.length<2?'disabled':''} onchange="BSV.branch=this.value;PAGES.posbsum()">${D.bs.map(b=>`<option value="${b._id}" ${D.br==b._id?'selected':''}>${esc(b.name)}</option>`).join('')}</select>`;
+ const tools=`<button class="btn o" title="طباعة" onclick="bsPrint()">🖨️</button> <button class="btn o" title="PDF" onclick="bsPdf()">📄 PDF</button> <button class="btn o" title="Excel" onclick="bsExcel()">📊 Excel</button> <button class="btn o" title="إرسال عبر التواصل" onclick="bsComm()">📤 التواصل</button> <button class="btn o" title="واتساب" onclick="pdfSend('wa',bsPrint,{name:bsTitle(window._bsD),text:bsText()})">💬</button> <button class="btn o" title="البريد" onclick="pdfSend('mail',bsPrint,{name:bsTitle(window._bsD),text:bsText(),subject:bsTitle(window._bsD)})">✉️</button>`;
+ const kp=(l,v,c)=>`<div class="card" style="flex:1;min-width:130px;margin:0;padding:10px;text-align:center"><div class="muted" style="font-size:12px">${l}</div><div style="font-size:20px;font-weight:800;${c?'color:'+c:''}">${v}</div></div>`;
+ const pmK=D.PM.map(k=>kp(BS_PM[k]||k,m(T['pm_'+k]||0))).join('');
+ page('📊 ملخص مبيعات الفروع',back+' '+tools,`<div class="bar" style="flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:8px"><div><label>التاريخ</label><input type="date" id="bs_d" value="${dstr(D.d)}" onchange="BSV.date=dnum(this.value);PAGES.posbsum()"></div><div><label>الفرع</label>${brSel}</div><button class="btn o s" onclick="BSV.date=null;PAGES.posbsum()">اليوم</button><button class="btn o s" title="تحديث" onclick="window._noSWRonce=1;PAGES.posbsum().finally(()=>window._noSWRonce=0)">🔄</button>
+  ${D.A.all?'':'<span class="muted" style="font-size:12px">🔐 تظهر يوميات فرعك فقط</span>'}</div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">${kp('عدد اليوميات',D.rows.length)}${kp('عدد الفواتير',T.n||0)}${kp('المبيعات',m(T.sales||0))}${kp('المرتجعات',m(T.ret||0),'#dc2626')}${kp('الصافي',m(T.net||0),'#0f766e')}${pmK}${kp('الفرق',m(T.diff||0),(T.diff||0)<0?'#dc2626':'')}</div>
+  <div class="card" style="overflow:auto"><table class="nowrap" id="bs_tbl"><tr>${C.map(c=>`<th>${c[1]}</th>`).join('')}</tr>${M.rows.map(r=>{const tot=/^(إجمالي الفرع|الإجمالي العام)$/.test(r[0]);return `<tr${tot?` style="background:var(--bg2);font-weight:800"`:''}>${r.map((v,i)=>`<td${C[i][2]&&typeof v=='number'&&v<0?' class="low"':''}>${C[i][2]==1&&v!==''?m(v):esc(String(v))}</td>`).join('')}</tr>`;}).join('')||`<tr><td colspan="${C.length}" class="muted">لا توجد يوميات في هذا اليوم${D.br?' لهذا الفرع':''}</td></tr>`}</table>
+  <p class="muted" style="font-size:12px">${D.rows.length} يومية • الأرقام من فواتير ومرتجعات كل يومية (صافي طرق الدفع بعد المرتجعات). اليوميات مرتبة حسب الفرع ثم وقت الفتح.</p></div>`);};
+function bsText(){const D=window._bsD;if(!D)return '';const T=bsSum(D,D.rows);return `${(ST.company||{}).name||''}\n${bsTitle(D)}\nعدد اليوميات: ${D.rows.length} • الفواتير: ${T.n||0}\nالمبيعات: ${m(T.sales||0)} • المرتجعات: ${m(T.ret||0)} • الصافي: ${m(T.net||0)}\n${D.PM.map(k=>(BS_PM[k]||k)+': '+m(T['pm_'+k]||0)).join(' • ')}`;}
+function bsExcel(){const D=window._bsD;if(!D)return;const M=bsMatrix(D);csvDownload(bsTitle(D),[[bsTitle(D)],[],M.head,...M.rows]);}
+function bsComm(){const D=window._bsD;if(!D)return;const M=bsMatrix(D);commShareTable(bsTitle(D),M.head,M.rows);}
+function bsPrint(){const D=window._bsD;if(!D)return;const M=bsMatrix(D);const C=bsCols(D);const T=bsSum(D,D.rows);
+ const body=`<div class="hd"><div>التاريخ: <b>${dstr(D.d)}</b></div><div>الفرع: <b>${esc(D.br?branchName(D.br):'كل الفروع')}</b></div><div>عدد اليوميات: <b>${D.rows.length}</b></div><div>الصافي: <b>${m(T.net||0)}</b></div>${D.PM.map(k=>`<div>${esc(BS_PM[k]||k)}: <b>${m(T['pm_'+k]||0)}</b></div>`).join('')}</div>
+  <table style="font-size:10px"><tr>${M.head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr>${M.rows.map(r=>{const tot=/^(إجمالي الفرع|الإجمالي العام)$/.test(r[0]);return `<tr${tot?' style="font-weight:800;background:#f1f5f9"':''}>${r.map((v,i)=>`<td>${C[i][2]==1&&v!==''?m(v):esc(String(v))}</td>`).join('')}</tr>`;}).join('')}</table>`;
+ return printDoc(bsTitle(D),body,{type:'REPORT',landscape:true});}
+async function bsPdf(){const D=window._bsD;if(!D)return;window._printCapture={};try{await bsPrint();}catch(e){}const cap=window._printCapture||{};window._printCapture=null;if(!cap.html)return toast('تعذّر تجهيز التقرير');toast('⏳ جارٍ إنشاء PDF…');
+ try{const blob=await htmlToPdf(cap.html);const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=pdfFileName(bsTitle(D));document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);}catch(e){toast('❌ '+(e.message||'تعذّر إنشاء PDF'));}}
+// ---- settings: enable + users who may see all branches
+try{const _stBS=PAGES.settings;PAGES.settings=async function(){const r=await _stBS.apply(this,arguments);try{const box=$('#posx_set');if(!box||$('#bs_on'))return r;const X=bsCfg();try{await loadUsersJobs();}catch(e){}const U=(window._usersAll||[]).filter(u=>u.username&&u.username!=(ST.user||{}).username||true);
+ const bar=[...box.querySelectorAll('.bar')].pop();const html=`<div class="card" style="background:var(--bg2);margin-top:10px" id="bs_set"><label style="display:flex;gap:8px;align-items:center;font-weight:800"><input type="checkbox" id="bs_on" style="width:auto" ${X.on?'checked':''}> 📊 تفعيل «ملخص مبيعات الفروع» في نقاط البيع</label>
+  <p class="muted" style="font-size:12px;margin:4px 0">يظهر زر «📊 ملخص الفروع» في شاشة نقطة البيع لمشرف الكاشير فقط، ويعرض يوميات فرعه في اليوم المختار (اليوم تلقائيًا) بالتفصيل والإجمالي. المالك والمدير والمستخدمون المحددون أدناه يمكنهم اختيار كل الفروع.</p>
+  <label>مستخدمون يرون كل الفروع (غير مشرفي الفروع)</label><div style="display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow:auto">${U.map(u=>`<label style="display:flex;gap:4px;align-items:center;background:var(--bg);padding:3px 8px;border-radius:8px;font-size:13px"><input type="checkbox" class="bs_u" value="${esc(u.username)}" style="width:auto" ${(X.users||[]).includes(u.username)?'checked':''}> ${esc(u.name||u.username)}</label>`).join('')||'<span class="muted">لا يوجد مستخدمون</span>'}</div></div>`;
+ if(bar)bar.insertAdjacentHTML('beforebegin',html);else box.insertAdjacentHTML('beforeend',html);}catch(e){console.warn('bs set',e);}return r;};}catch(e){}
+try{const _pxsBS=posxSave;posxSave=async function(){const on=$('#bs_on');if(on){ST.posx=Object.assign({},ST.posx,{bsum:{on:on.checked,users:[...document.querySelectorAll('.bs_u:checked')].map(x=>x.value)}});}return _pxsBS.apply(this,arguments);};}catch(e){}
+
+
+/* ===== FH-2: carton rounding priority, applied the same way everywhere:
+   1) excepted items (branch-limit exception, then purchase-limit exception)  2) «📦 شد الكرتون» tab  3) the carton/unit options in the
+   purchase-limit and branch-limit settings. Each row records which source decided its rounding (ctSrc) ===== */
+const RO_CTSRC={bexc:'استثناء حد طلبات الفروع',exc:'الأصناف المستثناة',tab:'تبويب شد الكرتون',cfg:'إعدادات حد الطلب'};
+function roCmDir(cm){return cm=='near'?'near':cm=='down'?'down':'up';}
+try{const _rpdFH=roPostDQ;roPostDQ=function(R){_rpdFH.apply(this,arguments);try{const cfg=R.cfg||{};const CT=window._roCartonMap||{};const N=Math.max(1,Math.floor(+cfg.unitN||1));const unit=cfg.cartonMode=='unit'&&N>1;
+ const BL=cfg.brLim||{};const bcm=BL.cartonMode||cfg.cartonMode;const bN=Math.max(1,Math.floor(+(BL.cartonMode?BL.unitN:cfg.unitN)||1));const bUnit=bcm=='unit'&&bN>1;const BX=window._roBlxMap||{};
+ R.rows.forEach(r=>{const ct=CT[r.pid];
+  // purchase limits
+  if(r.exc&&r.carton0>1){r.ctSrc='exc';r.carton=r.carton0;if(!r.newSplit&&!r.resvBlock&&r.o2>0){r.fin=roCartRound(r.o2,r.carton0,roCmDir(cfg.cartonMode));r.fromWh=r.isWh?0:Math.min(r.fin,Math.max(0,r.whAv||0));}}
+  else if(ct)r.ctSrc='tab';else if(unit)r.ctSrc='cfg';else r.ctSrc='';
+  // branch limits
+  if(r.bl){const bx=BX[r.pid+'|'+r.bid]||BX[r.pid+'|*'];r.bl.ctSrc=r.newSplit?'':(bx&&+bx.carton>1)?'bexc':(r.exc&&r.carton0>1)?'exc':ct?'tab':bUnit?'cfg':'';}});}catch(e){console.warn('FH-2',e);}};}catch(e){}
+// priority note in the carton tab and the settings
+try{const _rctFH=roCartonTab;roCartonTab=function(){const r=_rctFH.apply(this,arguments);try{const el=$('#robody');if(el&&!$('#ct_prio')){const R=window._RO;let cnt='';if(R){const c={};R.rows.forEach(x=>{const s=(x.bl&&x.bl.ctSrc)||x.ctSrc;if(s&&(x.fin>0||(x.bl&&x.bl.fin>0)))c[s]=(c[s]||0)+1;});cnt=Object.keys(c).length?' • في آخر حساب: '+Object.entries(c).map(([k,v])=>RO_CTSRC[k]+' '+v).join('، '):'';}
+ el.insertAdjacentHTML('afterbegin',`<div id="ct_prio" class="card" style="background:var(--bg2);font-size:13px;margin-bottom:8px">🔢 <b>أولوية شد الكرتون:</b> ① الأصناف المستثناة (استثناء حد طلبات الفروع ثم استثناء حد طلب الشراء) ← ② تبويب «📦 شد الكرتون» ← ③ اختيارات شد الكرتون في إعدادات حد طلب الشراء ونواقص الفروع.<span class="muted">${cnt}</span></div>`);}}catch(e){}return r;};}catch(e){}
+try{const _rcfFH=roCfgTab;roCfgTab=function(){const r=_rcfFH.apply(this,arguments);try{['rc_cm','rbl_cm'].forEach(id=>{const s=$('#'+id);if(s&&!s.parentNode.querySelector('.ct_note'))s.insertAdjacentHTML('afterend','<div class="muted ct_note" style="font-size:11px;margin-top:3px">تُطبَّق فقط على الأصناف غير المستثناة وغير المعرّفة في تبويب «📦 شد الكرتون» (الأولوية: المستثناة ← تبويب شد الكرتون ← هذه الإعدادات).</div>');});}catch(e){}return r;};}catch(e){}
+
+
+/* ===== FH-3: assistant confirmation card states clearly NEW vs UPDATE for customers / suppliers / items and warns about
+   similar existing names, so a wrong record is never touched silently ===== */
+const AIPX={P:null,at:0,prod:null,pat:0};
+async function aiPartyIdxLoad(){try{if(!AIPX.P||Date.now()-AIPX.at>60000){AIPX.P=await dbList('party');AIPX.at=Date.now();}}catch(e){}try{if(!AIPX.prod||Date.now()-AIPX.pat>120000){AIPX.prod=await dbList('product');AIPX.pat=Date.now();}}catch(e){}}
+function aiSimilar(name,list,key){const n=aixNorm(name);if(!n)return null;let best=null,bd=99;for(const x of list){const v=aixNorm(x[key]||'');if(!v||v==n)continue;const max=Math.max(1,Math.min(3,Math.floor(n.length/5)));if(Math.abs(v.length-n.length)>max)continue;const d=aixDL(n,v,max);if(d<=max&&d<bd){bd=d;best=x;}}return best;}
+function aiPartyNote(r,kind){const L=(AIPX.P||[]).filter(p=>(kind=='SUPPLIER')==(p.type=='SUPPLIER'));const nm=String(r.name||'').trim();const code=String(r.code||'').trim();const ex=L.find(p=>(code&&p.code==code)||p.name==nm);
+ if(ex)return `• ${nm} — ♻️ موجود (${ex.code||''}) وسيتم تحديث بياناته`;const sim=aiSimilar(nm,L,'name');return `• ${nm} — 🆕 ${kind=='SUPPLIER'?'مورد':'عميل'} جديد`+(sim?`\n   ⚠️ يوجد اسم مشابه: «${sim.name}» (${sim.code||''}) — لن يُعدَّل، سيُضاف الاسم الجديد كما كتبته`:'');}
+try{const T=AI_TOOLS.upsert_parties;if(T){T.sum=a=>{const k=a.kind=='SUPPLIER'?'SUPPLIER':'CUSTOMER';const rows=a.rows||[];if(!rows.length)return 'تكويد/تحديث كل صفوف الملف ('+(k=='SUPPLIER'?'موردين':'عملاء')+')';const ex=rows.filter(r=>(AIPX.P||[]).some(p=>(k=='SUPPLIER')==(p.type=='SUPPLIER')&&((r.code&&p.code==String(r.code).trim())||p.name==String(r.name||'').trim()))).length;
+ return `${k=='SUPPLIER'?'الموردون':'العملاء'}: ${rows.length-ex} جديد • ${ex} تحديث\n`+rows.slice(0,8).map(r=>aiPartyNote(r,k)).join('\n')+(rows.length>8?`\n… و${rows.length-8} آخرين`:'');};}}catch(e){}
+try{const T=AI_TOOLS.upsert_products;if(T){const s0=T.sum;T.sum=a=>{const rows=a.rows||[];if(!rows.length||!AIPX.prod)return s0?s0(a):T.l;const P=AIPX.prod;const note=r=>{const bc=String(r.sku||r.barcode||'').trim();const nm=String(r.name||'').trim();const ex=P.find(p=>(bc&&(p.sku==bc||(p.barcodes||[]).includes(bc)))||(nm&&p.name==nm));if(ex)return `• ${nm||bc} — ♻️ موجود${ex.sku?' ('+ex.sku+')':''} وسيتم تحديثه`;const sim=nm?aiSimilar(nm,P,'name'):null;return `• ${nm||bc} — 🆕 صنف جديد`+(sim?`\n   ⚠️ يوجد صنف مشابه: «${sim.name}» — لن يُعدَّل`:'');};
+ return 'تكويد/تحديث أصناف ('+rows.length+')\n'+rows.slice(0,8).map(note).join('\n')+(rows.length>8?`\n… و${rows.length-8} آخرين`:'');};}}catch(e){}
+try{const _alFH=aiLocal;aiLocal=async function(){await aiPartyIdxLoad();return _alFH.apply(this,arguments);};}catch(e){}
+try{if(typeof aiSendInput=='function'){const _asFH=aiSendInput;aiSendInput=async function(){aiPartyIdxLoad();return _asFH.apply(this,arguments);};}}catch(e){}
+try{const _dpFH=dbPut;dbPut=async function(c){if(c=='party')AIPX.at=0;if(c=='product')AIPX.pat=0;return _dpFH.apply(this,arguments);};}catch(e){}
+
+/* ===== FH-4: purchase limit — after the surplus of other branches is deducted, the net purchase quantity keeps the carton
+   priority (excepted item → «شد الكرتون» tab → settings) instead of an odd number ===== */
+try{const _prFH=roPurchRows;roPurchRows=function(){const L=_prFH.apply(this,arguments);try{const R=window._RO;if(!R)return L;const cfg=R.cfg||{};if(cfg.skipSurplus)return L;const CT=window._roCartonMap||{};const N=Math.max(1,Math.floor(+cfg.unitN||1));const unit=cfg.cartonMode=='unit'&&N>1;
+ const EXC={};(window._roExc||[]).forEach(e=>{if(+e.carton>1&&(!e.branchId||e.branchId=='*'||e.branchId==cfg.mainWh))EXC[e.productId]=+e.carton;});
+ L.forEach(x=>{if(!(x.net>0)||!(x.surplus>0))return;let n=x.net,src='';if(EXC[x.pid]){n=roCartRound(x.net,EXC[x.pid],roCmDir(cfg.cartonMode));src='exc';}else if(CT[x.pid]){n=roCartRound(x.net,+CT[x.pid].carton,cfg.ctMode||(cfg.cartonMode=='near'?'near':'up'));src='tab';}else if(unit){n=roUnitRoundDir(x.net,N,cfg.unitDir||'near');src='cfg';}
+  if(n!==x.net){x.net0=x.net;x.net=n;x.amount=x.net*(+x.lastCost||0);x.ctSrc=src;}});}catch(e){console.warn('FH-4',e);}return L;};}catch(e){}
+
+/* ===== FH-5: branch sales summary — click a shift to see its invoices and returns (time, cashier, payment split) and the
+   per-cashier totals; the summary refreshes by itself every 2 minutes while it is open on today ===== */
+async function bsShift(sid){const D=window._bsD;if(!D)return;const r=D.rows.find(x=>x.s._id==sid);if(!r)return;const invs=await dbList('invoice');const L=invs.filter(i=>(i.type=='POS'||i.type=='POSRETURN')&&posInSess(i,r.s)).sort((a,b)=>(+a.createdAt||0)-(+b.createdAt||0));
+ const pm=i=>invPayParts(i).map(p=>(BS_PM[p.m]||p.m)+' '+m(p.a)).join(' + ');const byC=Object.entries(r.g.byCashier||{});
+ openM(`<div class="bar" style="justify-content:space-between"><h3 style="margin:0">🧾 اليومية ${esc(r.s.no||'')} — ${esc(r.branch)}</h3><button class="btn o s" onclick="closeM()">✖</button></div>
+  <div class="muted" style="font-size:12px;margin:4px 0">الفتح ${bsT(r.open)} • الإغلاق ${bsT(r.close)} • ${esc(r.st)} • الكاشير ${esc(sessCashierLbl(r.s))} • المشرف ${esc(r.s.supervisorName||'')}</div>
+  ${byC.length?`<table style="font-size:13px;margin:6px 0"><tr><th>الكاشير</th><th>الفواتير</th><th>المبيعات</th></tr>${byC.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.n}</td><td>${m(v.t)}</td></tr>`).join('')}</table>`:''}
+  <div style="max-height:55vh;overflow:auto"><table class="nowrap" style="font-size:12px"><tr><th>الرقم</th><th>النوع</th><th>الوقت</th><th>الكاشير</th><th>الإجمالي</th><th>الدفع</th></tr>${L.map(i=>`<tr${i.type=='POSRETURN'?' class="low"':''}><td><a href="#" onclick="closeM();openDoc('${i.type}','${i._id}');return false">${esc(i.no||'—')}</a></td><td>${i.type=='POSRETURN'?'مرتجع':'بيع'}</td><td>${bsT(i.createdAt)}</td><td>${esc(i.cashier||'')}</td><td>${i.type=='POSRETURN'?'-':''}${m(i.total)}</td><td>${esc(pm(i))}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">لا توجد فواتير</td></tr>'}</table></div>`);}
+try{const _pbFH=PAGES.posbsum;PAGES.posbsum=async function(){const r=await _pbFH.apply(this,arguments);try{const D=window._bsD;const t=$('#bs_tbl');if(D&&t){const ids=D.rows.map(x=>x.s._id);[...t.rows].forEach(tr=>{const c=tr.cells[0];if(!c)return;const no=c.textContent.trim();const row=D.rows.find(x=>(x.s.no||'—')==no);if(row){c.innerHTML=`<a href="#" title="تفاصيل اليومية" onclick="bsShift('${row.s._id}');return false">🔎 ${esc(no)}</a>`;}});}
+ clearInterval(window._bsTimer);if(D&&D.d==today())window._bsTimer=setInterval(()=>{if(ST.page!='posbsum'||document.hidden||$('#modal.on,.modal.on'))return;if(document.activeElement&&/INPUT|SELECT/.test(document.activeElement.tagName))return;PAGES.posbsum();},120000);}catch(e){}return r;};}catch(e){}
+
+
+/* ===== FI-2: hands-free voice assistant — continuous listening, it understands and executes what you say, reads the
+   confirmation aloud and waits for «نعم / لا» by voice, speaks the result, status badge, voice settings ===== */
+const AIV2={phase:'idle',pendAsk:null,lastSpoken:'',miss:0};
+function aivCfg(){let c={};try{c=JSON.parse(localStorage.getItem('ai_voice')||'{}');}catch(e){}if(c.wake==null)c.wake=localStorage.getItem('ai_wake')||'';return Object.assign({auto:false,autostart:false,rate:1.05,speak:true,voice:''},c);}
+function aivCfgSave(c){localStorage.setItem('ai_voice',JSON.stringify(c));localStorage.setItem('ai_wake',c.wake||'');localStorage.setItem('ai_wake_asked','1');}
+function aivClean(t){return String(t||'').replace(/<[^>]+>/g,' ').replace(/[*#|`_>~]/g,' ').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F]/gu,' ').replace(/\s+/g,' ').trim();}
+aivSpeak=function(t){const c=aivCfg();t=aivClean(t).slice(0,420);if(!t||!c.speak||!window.speechSynthesis)return Promise.resolve();try{const u=new SpeechSynthesisUtterance(t);u.lang='ar-SA';const vs=speechSynthesis.getVoices();const v=(c.voice&&vs.find(x=>x.name==c.voice))||vs.find(x=>/^ar/.test(x.lang));if(v)u.voice=v;u.rate=+c.rate||1.05;AIV.speaking=true;aivStat('speak');
+ return new Promise(r=>{const done=()=>{setTimeout(()=>{AIV.speaking=false;aivStat(AIV.on?(AIV2.pendAsk?'confirm':'listen'):'idle');r();},350);};u.onend=u.onerror=done;speechSynthesis.cancel();speechSynthesis.speak(u);setTimeout(()=>{if(AIV.speaking&&!speechSynthesis.speaking)done();},t.length*120+4000);});}catch(e){AIV.speaking=false;return Promise.resolve();}};
+try{const _asFI=aiSpeak;aiSpeak=function(){if(AIV.on)return;return _asFI.apply(this,arguments);};}catch(e){}
+function aivStat(ph){AIV2.phase=ph;const host=document.getElementById('ai_hands');let b=document.getElementById('ai_vstat');if(!host||!AIV.on){if(b)b.remove();return;}
+ if(!b){host.insertAdjacentHTML('afterend','<span id="ai_vstat" style="font-size:12px;padding:3px 8px;border-radius:12px;background:var(--bg2);white-space:nowrap;align-self:center"></span>');b=document.getElementById('ai_vstat');}
+ const w=aivCfg().wake;b.textContent={listen:'🎙️ أستمع'+(w?' — ابدأ بـ«'+w+'»':'…'),busy:'⏳ أنفّذ…',speak:'🔊 أتحدث…',confirm:'❓ قل «نعم» أو «لا»',idle:''}[ph]||'';b.style.background=ph=='confirm'?'#fef3c7':ph=='busy'?'#e0f2fe':'var(--bg2)';b.style.color=ph=='confirm'||ph=='busy'?'#111':'';}
+function aivPending(){for(let i=AI.view.length-1;i>=0;i--){const v=AI.view[i];if(v.k=='c'&&!v.done&&v.res)return i;}return -1;}
+const AIV_YES=/^(نعم|ايوه|ايوا|اي|ايه|اكيد|موافق|اكد|تاكيد|اكد التنفيذ|نفذ|نفذه|نفذها|تمام|اوكي|اوك|ok|okay|yes|اعتمد|كمل|استمر|يلا|طيب|صح)$/;
+const AIV_NO=/^(لا|لاء|كلا|الغاء|الغ|الغيه|الغيها|لا تنفذ|بلاش|خلاص لا|no|cancel|رجوع|تراجع)$/;
+const AIV_STOP=/^(توقف|وقف|اسكت|ايقاف|ايقاف الاستماع|اقفل المايك|سكر المايك|stop|انتهينا|شكرا خلاص)$/;
+function aivNorm(t){return navNorm(String(t||'')).replace(/[.!؟?،,]/g,' ').replace(/\s+/g,' ').trim().replace(/^(يا\s+)?(مساعد|ذكي)\s+/,'');}
+function aivSummary(V){const pick=V.filter(v=>(v.k=='a'||v.k=='t'||v.k=='e')&&v.text&&!/^(✍️|⚙️|🔎|🧠)/.test(v.text));const a=[...pick].reverse().find(v=>v.k=='a'||v.k=='e')||pick[pick.length-1];if(!a)return '';let t=a.text.split('\n').filter(x=>x.trim()&&!/^\|?\s*-{3}/.test(x)).slice(0,4).join('. ');if(/\|/.test(t))t=t.split('|').map(s=>s.trim()).filter(Boolean).slice(0,10).join('، ');return t;}
+async function aivAskConfirm(i){const v=AI.view[i];if(!v||AIV2.pendAsk===v)return;AIV2.pendAsk=v;const c=aivCfg();
+ if(c.auto&&v._voice){aiConfirmAns(i,true);AIV2.pendAsk=null;await aivSpeak('جارٍ التنفيذ');return;}
+ aivStat('confirm');await aivSpeak('للتأكيد: '+String(v.text||'').split('\n').slice(0,4).join('، ')+'. قل نعم للتنفيذ، أو لا للإلغاء');}
+aiVoiceHandle=async function(raw){let t=arWordsToNum(String(raw||'').trim());if(!t)return;const c=aivCfg();let n=aivNorm(t);
+ const pi=aivPending();
+ if(pi>=0){if(AIV_YES.test(n)||/^(نعم|اي|ايوه|موافق|نفذ)\b/.test(n)){AIV2.pendAsk=null;aiConfirmAns(pi,true);aivStat('busy');return;}if(AIV_NO.test(n)||/^لا\b/.test(n)){AIV2.pendAsk=null;aiConfirmAns(pi,false);await aivSpeak('تم الإلغاء');return;}
+  if(AIV_STOP.test(n)){aiConfirmAns(pi,false);aiHandsToggle(false);return;}AIV2.miss++;if(AIV2.miss<3)await aivSpeak('لم أسمع نعم أو لا. قل نعم للتنفيذ أو لا للإلغاء');return;}
+ AIV2.miss=0;
+ if(c.wake){const w=aivNorm(c.wake);const n0=navNorm(t).replace(/^يا\s+/,'');if(!n0.startsWith(w)){return;}t=t.replace(new RegExp('^\\s*(يا\\s*)?'+c.wake.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[\\s،,]*','i'),'').trim();n=aivNorm(t);if(!t){await aivSpeak('نعم، تفضل');return;}}
+ if(AIV_STOP.test(n)){await aivSpeak('تم إيقاف الاستماع');aiHandsToggle(false);return;}
+ if(/^(كرر|اعد|عيد|ماذا قلت|وش قلت)$/.test(n)){await aivSpeak(AIV2.lastSpoken||'لا يوجد ما أكرره');return;}
+ if(AI.busy){await aivSpeak('لحظة، ما زلت أنفّذ الطلب السابق');return;}
+ const n0=AI.view.length;aivStat('busy');const watch=setInterval(()=>{const i=aivPending();if(i>=n0){const v=AI.view[i];v._voice=true;aivAskConfirm(i);}},300);
+ try{await aiSendInput('🎤 '+t);}catch(e){}finally{clearInterval(watch);}AIV2.pendAsk=null;
+ if(!AIV.on)return;const s=aivSummary(AI.view.slice(n0));AIV2.lastSpoken=s;await aivSpeak(s||'تم');aivStat('listen');};
+aiHandsToggle=function(on){on=on==null?!AIV.on:on;const SR=aiSR();if(on&&!SR)return toast('الاستماع الصوتي غير مدعوم في هذا المتصفح — استخدم Google Chrome أو Edge');AIV.on=on;
+ const b=document.getElementById('ai_hands');if(b){b.classList.toggle('rec',on);b.title=on?'إيقاف المحادثة الصوتية':'محادثة صوتية بدون لمس';}
+ if(!on){clearTimeout(AIV.t);AIV.buf='';try{AIV.sr&&AIV.sr.abort();}catch(e){}AIV.sr=null;try{speechSynthesis.cancel();}catch(e){}AIV.speaking=false;aivStat('idle');toast('🔇 أُوقف الاستماع');return;}
+ let fails=0;const start=()=>{if(!AIV.on)return;if(!document.getElementById('aipanel')){aiHandsToggle(false);return;}const r=new SR();r.lang=(document.getElementById('ai_lang')||{}).value||'ar-SA';r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
+  r.onresult=e=>{if(AIV.speaking)return;fails=0;let fin='',tmp='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i][0].transcript;if(e.results[i].isFinal)fin+=x+' ';else tmp+=x;}
+   const inp=document.getElementById('ai_in');if(inp)inp.value=(AIV.buf+fin+tmp).trim();clearTimeout(AIV.t);if(fin)AIV.buf+=fin;
+   if(AIV.buf.trim())AIV.t=setTimeout(async()=>{const q=AIV.buf.trim();AIV.buf='';if(inp)inp.value='';if(q)await aiVoiceHandle(q);},tmp?1800:1100);};
+  r.onerror=e=>{if(e.error=='not-allowed'||e.error=='service-not-allowed'){aiHandsToggle(false);aiView({k:'e',text:'🎤 لم يُسمح باستخدام الميكروفون. اسمح للموقع بالميكروفون من أيقونة القفل بجانب العنوان ثم أعد المحاولة.'});aiRenderMsgs();}else if(e.error=='audio-capture'){aiHandsToggle(false);toast('لا يوجد ميكروفون متصل');}else if(e.error=='network')fails++;};
+  r.onend=()=>{if(!AIV.on)return;const go=()=>{if(AIV.speaking){setTimeout(go,250);return;}start();};setTimeout(go,fails>3?3000:200);};AIV.sr=r;try{r.start();}catch(e){setTimeout(start,800);}};
+ start();aivStat('listen');const c=aivCfg();aivSpeak(c.wake?'أنا أسمعك. ابدأ طلبك بكلمة '+c.wake:'أنا أسمعك، تفضل بطلبك');};
+function aivSettings(){const c=aivCfg();const vs=(window.speechSynthesis?speechSynthesis.getVoices():[]).filter(v=>/^ar/.test(v.lang));
+ openM(`<h3 style="margin-top:0">🗣️ إعدادات المحادثة الصوتية</h3>
+  <label>كلمة التنبيه (اختياري)</label><input id="av_w" value="${esc(c.wake||'')}" placeholder="مثال: مساعد"><div class="muted" style="font-size:12px">إن كتبتها لا يُنفَّذ إلا الكلام الذي يبدأ بها (مثل «مساعد مبيعات اليوم») فيتجاهل الأحاديث الجانبية.</div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="av_auto" style="width:auto" ${c.auto?'checked':''}> ⚡ تنفيذ الأوامر الصوتية مباشرة بدون سؤال التأكيد</label><div class="muted" style="font-size:12px">عند إيقافه (الافتراضي) يقرأ المساعد ما سيفعله ويطلب منك «نعم» أو «لا» قبل أي إضافة أو تعديل.</div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="av_start" style="width:auto" ${c.autostart?'checked':''}> 🎙️ بدء الاستماع تلقائيًا عند فتح المساعد</label>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="av_sp" style="width:auto" ${c.speak?'checked':''}> 🔊 قراءة الردود بالصوت</label>
+  <div class="grid2" style="margin-top:8px"><div><label>الصوت</label><select id="av_v"><option value="">تلقائي</option>${vs.map(v=>`<option ${c.voice==v.name?'selected':''}>${esc(v.name)}</option>`).join('')}</select></div><div><label>سرعة الكلام</label><input id="av_r" type="number" min="0.6" max="1.6" step="0.05" value="${c.rate}"></div></div>
+  <div class="muted" style="font-size:12px;margin-top:8px">أوامر صوتية: «نعم / نفذ» للتأكيد • «لا / إلغاء» للإلغاء • «كرر» لإعادة آخر رد • «توقف» لإيقاف الاستماع.</div>
+  <div class="bar" style="margin-top:12px"><button class="btn g" onclick="aivCfgSave({wake:$('#av_w').value.trim(),auto:$('#av_auto').checked,autostart:$('#av_start').checked,speak:$('#av_sp').checked,voice:$('#av_v').value,rate:+$('#av_r').value||1.05});closeM();toast('✅ حُفظت إعدادات الصوت');if(AIV.on)aivStat('listen')">💾 حفظ</button><button class="btn o" onclick="aivSpeak('هذا مثال على صوت المساعد')">▶️ تجربة الصوت</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`);}
+try{aiHandsToggle.__fi=1;localStorage.setItem('ai_wake_asked','1');}catch(e){}
+(function(){try{let was=false;new MutationObserver(()=>{const h=document.getElementById('ai_hands');if(h&&!document.getElementById('ai_vset'))h.insertAdjacentHTML('afterend',`<button id="ai_vset" class="${h.className.replace(/\brec\b/,'')}" type="button" title="إعدادات المحادثة الصوتية" onclick="aivSettings()" style="padding-inline:6px">⚙️</button>`);
+ const open=!!document.getElementById('aipanel');if(open&&!was&&h&&aivCfg().autostart&&!AIV.on)setTimeout(()=>{if(!AIV.on)aiHandsToggle(true);},600);if(!open&&was&&AIV.on)aiHandsToggle(false);was=open;}).observe(document.body,{childList:true,subtree:true});}catch(e){}})();
+
+
+/* ===== FJ-1: assistant conversation memory — every answered request becomes a "topic". Follow-ups understand the whole
+   conversation: «كمل»، «لا أريد …»، «خلاص»، «ارجع للطلب السابق/الأول/طلب المبيعات … ورتّبه حسب …»، «رتّبه / أول 5 / بدون … /
+   فقط … / اجمعه حسب …»، «اربطه / قارنه مع آخر طلب»، «صدّره Excel / اطبعه»، «وأمس؟ / ولفرع الريان؟» (same request, new
+   period or branch), «وش طلبت؟» (list of earlier requests) ===== */
+const AICX={topics:[]};try{AICX.topics=JSON.parse(sessionStorage.getItem('aicx')||'[]')||[];}catch(e){}
+function aicxSave(){try{sessionStorage.setItem('aicx',JSON.stringify(AICX.topics.slice(-25)));}catch(e){try{AICX.topics=AICX.topics.slice(-8);sessionStorage.setItem('aicx',JSON.stringify(AICX.topics));}catch(e2){}}}
+function aicxTitle(q){q=String(q||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'').trim();return q.length>42?q.slice(0,40)+'…':q;}
+function aicxTables(text){const out=[];let cur=null;String(text||'').split('\n').forEach(l=>{if(/^\s*\|.*\|\s*$/.test(l)){if(/^\s*\|\s*:?-{2,}/.test(l))return;const c=l.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim().replace(/\*\*/g,''));if(!cur){cur={head:c,rows:[]};out.push(cur);}else cur.rows.push(c);}else cur=null;});return out.filter(t=>t.rows.length).map(t=>({head:t.head,rows:t.rows.slice(0,800)}));}
+function aicxNum(v){const s=String(v==null?'':v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,\s]/g,'').replace(/[^\d.\-]/g,'');return s&&s!='-'&&s!='.'&&!isNaN(+s)?+s:null;}
+function aicxMd(T){return '| '+T.head.join(' | ')+' |\n|'+T.head.map(()=>'---').join('|')+'|\n'+T.rows.map(r=>'| '+T.head.map((h,i)=>r[i]==null?'':r[i]).join(' | ')+' |').join('\n');}
+function aicxFmt(v){return typeof v=='number'?v.toLocaleString('en-US',{maximumFractionDigits:2}):v;}
+function aicxCol(T,words){if(/(^|\s)(ال)?(اسم|الاسم|البيان|الوصف)(\s|$)/.test(aixNorm(words||''))){const k=T.head.findIndex(h=>/اسم|صنف|بيان|عميل|مورد|فرع|موظف|وصف/.test(aixNorm(h)));if(k>=0)return k;}const w=aixNorm(words||'').split(' ').filter(x=>x.length>=2&&!/^(حسب|على|علي|من|في|الى|ب|بال|ال)$/.test(x));if(!w.length)return -1;let best=-1,bs=0;
+ T.head.forEach((h,i)=>{const hn=aixNorm(h);const hs=hn.split(' ');let s=0;w.forEach(x=>{const x2=x.replace(/^(بال|ال|ب|و)/,'');if(hn.includes(x)||hn.includes(x2)||hs.some(y=>y&&x.includes(y)&&y.length>=3))s+=3;else if(x2.length>=4&&hs.some(y=>y.length>=4&&aixDL(y.replace(/^ال/,''),x2,1)<=1))s+=2;});if(s>bs){bs=s;best=i;}});return best;}
+function aicxNumCol(T,pref){if(pref!=null&&pref>=0)return pref;let best=-1;for(let i=T.head.length-1;i>=1;i--){const k=T.rows.filter(r=>aicxNum(r[i])!=null).length;if(k>=Math.max(1,T.rows.length*.6)){if(/صافي|اجمالي|المبلغ|القيمه|المبيعات|الكميه|الرصيد/.test(aixNorm(T.head[i])))return i;if(best<0)best=i;}}return best;}
+function aicxHas(row,term){const t=aixNorm(term);if(!t)return false;return row.some(c=>{const cell=' '+aixNorm(c)+' ';if(cell.includes(' '+t+' '))return true;const toks=new Set(cell.trim().split(' '));const ws=t.split(' ').filter(Boolean);return ws.every(w=>/^\d+$/.test(w)||w.length<4?toks.has(w)||toks.has(w.replace(/^ال/,''))||toks.has('ال'+w):cell.includes(w)||cell.includes(w.replace(/^ال/,'')));});}
+function aicxTopicFind(target,exclude){const L=AICX.topics;if(!L.length)return null;const t=aixNorm(target||'').replace(/(^|\s)(لل|ل|بال|ب)(?=(الطلب|طلب|الموضوع|موضوع|السؤال))/g,'$1').replace(/(^|\s)لل(?=\S{3,})/g,'$1ال');
+ const ord=[[/(الاول|اول طلب|البدايه)/,()=>L[0]],[/(الثاني)/,()=>L[1]],[/(الثالث)/,()=>L[2]],[/(قبل الاخير|اللي قبل|الي قبل|السابق|قبله|الماضي)/,()=>L[L.length-2]],[/(الاخير|اخر طلب|الحالي)/,()=>L[L.length-1]]];
+ const stripped=t.replace(/(?:^|\s)(الطلب|طلب|الموضوع|موضوع|السؤال|سؤال|حق|تبع|الخاص|حقت|اللي|الي|عن|على|علي)(?=\s|$)/g,' ').replace(/\s+/g,' ').trim();
+ if(!stripped||/^(ال)?(اول|ثاني|ثالث|سابق|اخير|ماضي|قبل الاخير|اللي قبل|الي قبل|قبله|حالي|بدايه)( طلب)?$/.test(stripped)||/^(اول|اخر) طلب$/.test(t)){for(const [re,f] of ord)if(re.test(t)){const x=f();if(x&&x!==exclude)return x;}}
+ if(stripped){const ws=stripped.split(' ').filter(w=>w.length>=3);let best=null,bs=0;L.forEach((x,i)=>{if(x===exclude)return;const q=aixNorm(x.q+' '+(x.tables[0]?x.tables[0].head.join(' '):''));let s=0;ws.forEach(w=>{const w2=w.replace(/^(بال|لل|ال|ب|ل|و)/,'');if(q.includes(w)||(w2.length>=3&&q.includes(w2)))s+=3;else if(q.split(' ').some(y=>y.length>=3&&aixDL(y.replace(/^ال/,''),w2,1)<=1))s+=2;});s+=i*0.01;if(s>bs){bs=s;best=x;}});if(best&&bs>=2)return best;}
+ for(const [re,f] of ord)if(re.test(t)){const x=f();if(x&&x!==exclude)return x;}return null;}
+function aicxRegister(q,V,extra){const ans=V.filter(v=>v.k=='a'&&v.text&&!/^لم أفهم الطلب/.test(v.text));if(!ans.length&&!extra)return null;const text=extra?extra.text:ans.map(v=>v.text).join('\n\n');
+ const T={id:Date.now()+Math.random(),q:String(q||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'').trim(),title:aicxTitle(extra&&extra.title||q),at:Date.now(),text:text.slice(0,12000),tables:extra&&extra.tables?extra.tables:aicxTables(text).slice(0,3),base:extra&&extra.base||null};
+ AICX.topics.push(T);if(AICX.topics.length>25)AICX.topics.shift();aicxSave();return T;}
+function aicxSay(t,chips){aiView({k:'a',text:t});if(chips&&chips.length)aiView({k:'s',items:chips,_aicx:true});}
+function aicxKV(text){const o=[];String(text||'').split('\n').forEach(l=>{if(/^\s*\|/.test(l))return;const re=/([^\n:|•\-*]{2,34}?)\s*:\s*\**\s*(-?[\d٠-٩][\d٠-٩.,٬]*)/g;let m;while((m=re.exec(l))){const k=m[1].replace(/\*\*/g,'').trim();const v=aicxNum(m[2]);if(k&&v!=null&&!/^\d/.test(k)&&!o.some(x=>x[0]==k))o.push([k,v]);}});return o;}
+function aicxLink(A,B){const tA=A.tables[0],tB=B.tables[0];const sa=aicxTitle(A.q).slice(0,18),sb=aicxTitle(B.q).slice(0,18);
+ if(tA&&tB){const MB=new Map(tB.rows.map(r=>[aixNorm(r[0]),r]));const keys=[...tA.rows.map(r=>r[0])];tB.rows.forEach(r=>{if(!tA.rows.some(x=>aixNorm(x[0])==aixNorm(r[0])))keys.push(r[0]);});const MA=new Map(tA.rows.map(r=>[aixNorm(r[0]),r]));
+  const nA=aicxNumCol(tA),nB=aicxNumCol(tB);const head=[tA.head[0]||tB.head[0],...tA.head.slice(1).map(h=>h+' ('+sa+')'),...tB.head.slice(1).map(h=>h+' ('+sb+')')];const diff=nA>0&&nB>0;if(diff)head.push('الفرق');
+  const rows=keys.map(k=>{const a=MA.get(aixNorm(k)),b=MB.get(aixNorm(k));const r=[k,...tA.head.slice(1).map((h,i)=>a?a[i+1]:'—'),...tB.head.slice(1).map((h,i)=>b?b[i+1]:'—')];if(diff){const x=a?aicxNum(a[nA]):null,y=b?aicxNum(b[nB]):null;r.push(x!=null&&y!=null?aicxFmt(+(x-y).toFixed(2)):'—');}return r;});
+  const common=tA.rows.filter(r=>MB.has(aixNorm(r[0]))).length;if(common)return {table:{head,rows},note:`ربطت الجدولين بعمود «${head[0]}» — ${common} مشترك من ${keys.length}`};}
+ {const ka=aicxKV(A.text),kb=aicxKV(B.text);if(!ka.length||!kb.length)return null;}
+ const ka=aicxKV(A.text),kb=aicxKV(B.text);const labels=[...new Set([...ka.map(x=>x[0]),...kb.map(x=>x[0])])].slice(0,14);if(!labels.length)return null;
+ const rows=labels.map(l=>{const a=(ka.find(x=>x[0]==l)||[])[1],b=(kb.find(x=>x[0]==l)||[])[1];const d=a!=null&&b!=null?a-b:null;return [l,a!=null?aicxFmt(a):'—',b!=null?aicxFmt(b):'—',d!=null?aicxFmt(+d.toFixed(2)):'—',d!=null&&b?((d/Math.abs(b))*100).toFixed(1)+'%':'—'];});
+ return {table:{head:['البند',sa,sb,'الفرق','نسبة التغير'],rows},note:'مقارنة الأرقام الرئيسية للطلبين'};}
+const AICX_SPLIT=/\s+(?=و(?:رتب|رتبه|رتبها|بدون|استبعد|احذف|اربط|قارن|ادمج|صدر|اطبع|اعرض|اجمع|خليه|خليها|فقط|اول|اعلى|اقل)(?=\s|$))/;
+async function aicxModify(topic,mod,runEngine){const parts=String(mod||'').split(AICX_SPLIT).map(s=>s.replace(/^و/,'').trim()).filter(Boolean);let T=topic.tables[0]?JSON.parse(JSON.stringify(topic.tables[0])):null;const notes=[];let linked=null;let did=false;
+ for(const p of parts){const n=aixNorm(p);let m;
+  if((m=n.match(/^(?:اربط\S*|ادمج\S*|قارن\S*|مقارنه|اجمعه مع|مع)\s*(?:مع|ب|بين)?\s*(.*)$/))){const B=aicxTopicFind(m[1]||'السابق',topic)||AICX.topics.filter(x=>x!==topic).slice(-1)[0];if(!B){notes.push('لا يوجد طلب آخر للربط');continue;}const R=aicxLink(Object.assign({},topic,{tables:T?[T]:topic.tables}),B);if(!R){notes.push('لم أجد بيانات مشتركة للربط مع «'+B.title+'»');continue;}T=R.table;notes.push('🔗 '+R.note+' مع «'+B.title+'»');linked=B;did=true;continue;}
+  if((m=n.match(/^(?:صدر\S*|تصدير|اكسل|excel|نزل\S*)/))){if(!T){notes.push('لا يوجد جدول لتصديره');continue;}csvDownload(topic.title,[T.head,...T.rows.map(r=>r.map(v=>aicxNum(v)!=null&&!/[^\d.,٬\-\s]/.test(v)?aicxNum(v):v))]);notes.push('⬇️ صدّرته إلى Excel');did=true;continue;}
+  if((m=n.match(/^(?:اطبع\S*|طباعه)/))){if(!T){notes.push('لا يوجد جدول لطباعته');continue;}printDoc(topic.title,`<table>${'<tr>'+T.head.map(h=>`<th>${esc(h)}</th>`).join('')+'</tr>'}${T.rows.map(r=>'<tr>'+r.map(c=>`<td>${esc(String(c))}</td>`).join('')+'</tr>').join('')}</table>`,{type:'REPORT'});notes.push('🖨️ أرسلته للطباعة');did=true;continue;}
+  if(!T){if(runEngine){await runEngine(aixMerge(aixNorm(topic.q),n));return true;}notes.push('طلب «'+topic.title+'» لا يحتوي جدولًا');continue;}
+  if((m=n.match(/^(?:اعرض\s+)?(اول|اعلى|افضل|اكبر|اكثر|اقل|ادنى|اضعف|اخر)\s+(\d+)\s*(.*)$/))){const asc=/^(اقل|ادنى|اضعف)$/.test(m[1]);const c=aicxNumCol(T,aicxCol(T,m[3]));if(m[1]!='اخر'&&c>=0)T.rows.sort((a,b)=>asc?(aicxNum(a[c])??Infinity)-(aicxNum(b[c])??Infinity):(aicxNum(b[c])??-Infinity)-(aicxNum(a[c])??-Infinity));T.rows=m[1]=='اخر'?T.rows.slice(-m[2]):T.rows.slice(0,+m[2]);notes.push(`${m[1]} ${m[2]}${c>=0?' حسب «'+T.head[c]+'»':''}`);did=true;continue;}
+  if((m=n.match(/^(?:رتب\S*|ترتيب\S*|فرز\S*|اعد ترتيب\S*|خليه\S*|خليها)\s*(.*)$/))||(m=n.match(/^((?:من\s+)?(?:الاعلى|الاكبر|الاكثر|الاقل|الاصغر)\s*.*|تنازلي.*|تصاعدي.*|ابجدي.*)$/))){const rest=m[1]||'';const asc=/(تصاعدي|الاقل|الاصغر|من الاقل|من الاصغر|ابجدي|من القديم|الاقدم)/.test(rest);
+   const words=rest.replace(/(تنازلي\S*|تصاعدي\S*|ابجدي\S*|من\s+)?(الاعلى|الاكبر|الاكثر|الاقل|الاصغر|الاقدم|الاحدث)(\s+(الى|ل)\s*\S+)?/g,' ').replace(/(تنازلي\S*|تصاعدي\S*|ابجدي\S*|اولا|بالعكس)/g,' ');let c=aicxCol(T,words);if(c<0)c=/ابجدي/.test(rest)?0:aicxNumCol(T);if(c<0)c=0;
+   const num=T.rows.filter(r=>aicxNum(r[c])!=null).length>=T.rows.length*.6;const dirAsc=/ابجدي/.test(rest)||(!num&&!/(تنازلي)/.test(rest))?true:asc;T.rows.sort((a,b)=>num?(dirAsc?1:-1)*((aicxNum(a[c])??0)-(aicxNum(b[c])??0)):(dirAsc?1:-1)*String(a[c]).localeCompare(String(b[c]),'ar'));notes.push(`رتّبته حسب «${T.head[c]}» ${dirAsc?'تصاعديًا':'تنازليًا'}`);did=true;continue;}
+  if((m=n.match(/^(?:لا\s+)?(?:اريد|ابغى|ابي)?\s*(?:لا اريد|ما ابغى|مابغى|ما ابي|مابي|ماابي|ماابغى|بدون|ماعدا|ما عدا|عدا|استبعد|احذف|شيل|اخف\S*|اخفي|الغ|ابعد|من غير)\s+(.+)$/))){const term=m[1].replace(/^(عمود|خانه|صف|صفوف)\s+/,'');const ci=aicxCol(T,term);const hn=ci>=0?aixNorm(T.head[ci]):'';
+   if(ci>=0&&(aixNorm(term).includes(hn)||hn.includes(aixNorm(term).replace(/^ال/,''))||/^(عمود|خانه)/.test(m[1]))){T.head.splice(ci,1);T.rows.forEach(r=>r.splice(ci,1));notes.push(`أخفيت عمود «${term}»`);}
+   else{const b=T.rows.length;T.rows=T.rows.filter(r=>!aicxHas(r,term));notes.push(`استبعدت «${term}» (${b-T.rows.length} صف)`);}did=true;continue;}
+  if((m=n.match(/^(?:اعرض\s+|خلي\s+)?(?:فقط|بس)\s+(.+)$/))||(m=n.match(/^(?:اعرض\s+)?(.+?)\s+(?:فقط|بس)$/))){const b=T.rows.length;const keep=T.rows.filter(r=>aicxHas(r,m[1]));if(keep.length){T.rows=keep;notes.push(`اكتفيت بـ«${m[1]}» (${keep.length} من ${b})`);did=true;}else notes.push(`لم أجد «${m[1]}» في النتائج`);continue;}
+  if((m=n.match(/^(?:اجمع\S*|جمع\S*|اجماليات?|لخص\S*)\s*(?:حسب|على|علي|ب)\s+(.+)$/))){const c=aicxCol(T,m[1]);if(c<0){if(runEngine){await runEngine(aixMerge(aixNorm(topic.q),'حسب '+m[1]));return true;}continue;}const G=new Map();const numC=T.head.map((h,i)=>i!=c&&T.rows.filter(r=>aicxNum(r[i])!=null).length>=T.rows.length*.6);
+   T.rows.forEach(r=>{const k=r[c]||'—';if(!G.has(k))G.set(k,{n:0,s:T.head.map(()=>0)});const g=G.get(k);g.n++;numC.forEach((ok,i)=>{if(ok)g.s[i]+=aicxNum(r[i])||0;});});T={head:[T.head[c],'العدد',...T.head.filter((h,i)=>numC[i])],rows:[...G.entries()].map(([k,g])=>[k,g.n,...g.s.filter((v,i)=>numC[i]).map(v=>aicxFmt(+v.toFixed(2)))])};notes.push(`جمعته حسب «${T.head[0]}»`);did=true;continue;}
+  // anything else: same request with this extra condition (period, branch, «حسب …»)
+  if(runEngine){await runEngine(aixMerge(aixNorm(topic.q),n));return true;}}
+ if(!did&&!notes.length)return false;
+ if(T&&did&&!/(صدرته|للطباعه)/.test(notes.join(' '))||T&&linked){const tot=aicxNumCol(T);let foot='';if(tot>0&&T.rows.length>1){const s=T.rows.reduce((a,r)=>a+(aicxNum(r[tot])||0),0);foot=`\n\n**الإجمالي (${T.head[tot]}):** ${aicxFmt(+s.toFixed(2))} • ${T.rows.length} صف`;}
+  const text=`↪️ **${topic.title}** — ${notes.join(' • ')}\n\n${aicxMd(T)}${foot}`;aicxSay(text,['رتّبه تنازليًا','صدّره Excel','اطبعه','قارنه مع الطلب السابق']);aicxRegister(topic.q+' ← '+mod,[],{text,tables:[T],title:topic.title+' ('+parts.join(' و ')+')',base:topic.id});}
+ else aicxSay('↪️ **'+topic.title+'** — '+notes.join(' • '));return true;}
+const AICX_RECALL=/^(?:ارجع|ارجعلي|رجعني|رجعنا|نرجع|عد|عود|رجوع|خلنا نرجع|خلينا نرجع|ابغى ارجع|ابي ارجع|اريد الرجوع|اريد ان ارجع)\s*(?:لي\s*)?(الى|الي|لل|ل|على|علي)?\s*(.*)$/;
+const AICX_OPS=/^(?:و)?(?:رتب\S*|ترتيب\S*|فرز\S*|اعد ترتيب\S*|بدون|ماعدا|ما عدا|عدا|استبعد|احذف|شيل|اخف\S*|اخفي|لا اريد|ما ابغى|مابغى|ما ابي|مابي|فقط|بس|اربط\S*|ادمج\S*|قارن\S*|صدر\S*|اطبع\S*|اجمع\S*|جمع\S*|لخص\S*|(?:اعرض\s+)?(?:اول|اعلى|افضل|اكبر|اكثر|اقل|ادنى|اخر)\s+\d+|تنازلي|تصاعدي|ابجدي|من الاعلى|من الاقل|من الاكبر|من الاصغر)(?=\s|$)/;
+const AICX_END=/^(لا\s*)?(شكرا|شكرًا|خلاص|كفايه|كذا تمام|تمام كذا|بس كذا|يعطيك العافيه|لا اريد شي[ءئ]? اخر|ما ابغى شي|مابغى شي|ما ابي شي|مابي شي|لا شي[ءئ]?|لا ابغى شي[ءئ]?|ولا شي|لا شكرا)$/;
+const AICX_CONT=/^(كمل|اكمل|كملي|كمله|كملها|استمر|تابع|كمل الطلب|اكمل الطلب|الباقي|والباقي|المزيد|اعرض المزيد|اعرض الباقي|التالي|وبعدين|ايوه كمل|يلا كمل|كمل كمل)$/;
+const AICX_LIST=/^((وش|ايش|ما|ماذا|شو)\s+(طلبت|سالت|كانت طلباتي|الطلبات السابقه|طلباتي)|(الطلبات|طلباتي|اسئلتي)\s+(السابقه|الماضيه)|سجل (الطلبات|المحادثه))$/;
+const AICX_PARAM=/^(و|طيب|طب|ونفس|نفس|وماذا عن|وماذا|وش عن|وايش عن|وكيف|طيب و|والان|وكذلك|ونفسه|نفس الشي|نفس الطلب)(?=\s|$)/;
+const AICX_PERIOD=/^(و)?(اليوم|امس|البارحه|الامس|هذا الاسبوع|الاسبوع|الاسبوع الماضي|الشهر|هذا الشهر|الشهر الماضي|السنه|هذه السنه|السنه الماضيه|الربع|الربع الماضي)$/;
+try{const _alFJ=aiLocal;aiLocal=async function(text,files){files=files||[];const raw=String(text||'').replace(/^[🎤🎙️]\uFE0F?\s*/u,'').trim();const self=this;
+ const runEngine=async q=>{const v=aiView({k:'t',text:'🔗 فهمتها مع سياق المحادثة: «'+q+'»'});v.ok=true;const n0=AI.view.length;await _alFJ.call(self,q,[]);const V=AI.view.slice(n0);if(!aiFailed(V))aicxRegister(q,V);};
+ if(!files.length&&raw){const n=aixNorm(raw);const last=AICX.topics[AICX.topics.length-1];let m;
+  try{
+   if(AICX_END.test(n)){aicxSay('👍 تمام. أنا جاهز متى احتجتني'+(last?' — ويمكنك الرجوع لأي طلب سابق بقول «ارجع إلى …»':'')+'.');return;}
+   if(AICX_LIST.test(n)){if(!AICX.topics.length){aicxSay('لا توجد طلبات سابقة في هذه المحادثة بعد.');return;}const L=AICX.topics.slice(-10);aicxSay('🗂️ **طلباتك في هذه المحادثة:**\n'+L.map((x,i)=>`${i+1}. ${x.title}${x.tables[0]?' (جدول '+x.tables[0].rows.length+' صف)':''}`).join('\n')+'\n\nقل «ارجع إلى …» مع اسم الطلب أو رقمه، ويمكنك إضافة «ورتّبه حسب …» أو «واربطه مع آخر طلب».',L.slice(-4).reverse().map(x=>'ارجع إلى '+x.title.replace(/…$/,'')));return;}
+   if(AICX_CONT.test(n)){const pi=typeof aivPending=='function'?aivPending():-1;if(pi>=0){aiConfirmAns(pi,true);return;}const lastV=AI.view.slice().reverse();const chips=lastV.find(v=>v.k=='s'&&v.items&&v.items.length&&!v._aicx);const lastA=lastV.findIndex(v=>v.k=='a');const chipIdx=lastV.indexOf(chips);
+    if(chips&&chipIdx>=0&&(lastA<0||chipIdx<lastA)){const q=chips.items[0];const v=aiView({k:'t',text:'▶️ أكمل بـ: «'+q+'»'});v.ok=true;await aiLocal.call(self,q,[]);return;}
+    if(last){aicxSay(`✅ طلبك الأخير «${last.title}» مكتمل. ماذا تريد أن أكمل عليه؟`,last.tables[0]?['رتّبه تنازليًا','أول 10','صدّره Excel','قارنه مع الطلب السابق']:['قارنه مع الطلب السابق','نفس الطلب للشهر الماضي','وش طلبت؟']);return;}}
+   if((m=n.match(AICX_RECALL))&&AICX.topics.length&&(/(طلب|موضوع|سؤال|السابق|الاول|الاخير|قبل|الثاني|الثالث)/.test(n)||(m[1]&&aicxTopicFind((m[2]||'').split(AICX_SPLIT)[0])))){
+    const rest=m[2]||'';const segs=rest.split(AICX_SPLIT);const target=segs[0];const mod=segs.slice(1).join(' ');let tg=target,mod2=mod;
+    if(!mod){const k=target.search(/\s(ورتب|رتب|بدون|واربط|اربط|وقارن|قارن|حسب|وصدر|صدر|اطبع|واطبع|فقط|واجمع|اجمع|ل(?=فرع))/);if(k>0){tg=target.slice(0,k);mod2=target.slice(k+1);}}
+    const T=aicxTopicFind(tg);if(T){if(mod2.trim()){const v=aiView({k:'t',text:'↩️ رجعت إلى طلب «'+T.title+'»'});v.ok=true;if(await aicxModify(T,mod2,runEngine))return;}
+     const v=aiView({k:'t',text:'↩️ رجعت إلى طلب «'+T.title+'» — أعرضه بأحدث البيانات'});v.ok=true;const n0=AI.view.length;await _alFJ.call(self,T.q.split(' ← ')[0],[]);const V=AI.view.slice(n0);if(!aiFailed(V))aicxRegister(T.q.split(' ← ')[0],V);if(T.q.includes(' ← '))await aicxModify(AICX.topics[AICX.topics.length-1],T.q.split(' ← ').slice(1).join(' و'),null);return;}
+    else if(/(طلب|موضوع|السابق|الاول|الاخير)/.test(n)){aicxSay('لم أجد طلبًا سابقًا بهذا الوصف. هذه طلباتك:',AICX.topics.slice(-4).reverse().map(x=>'ارجع إلى '+x.title.replace(/…$/,'')));return;}}
+   if(last&&AICX_OPS.test(n)&&n.split(' ').length<=14){const target=/(الطلب السابق|الطلب الاول|اول طلب|قبل الاخير)/.test(n)&&!/(اربط|ادمج|قارن)/.test(n)?aicxTopicFind(n):last;if(await aicxModify(target||last,n,null))return;}
+   if(last&&(AICX_PERIOD.test(n)||(AICX_PARAM.test(n)&&n.split(' ').length<=6))){const q=aixMerge(aixNorm(last.q.split(' ← ')[0]),n.replace(/^(نفس الشي|نفس الطلب|ونفسه|ونفس|نفس)\s*/,''));if(q&&q!=n){await runEngine(q);return;}}
+  }catch(e){console.warn('aicx',e);}}
+ const n0=AI.view.length;await _alFJ.apply(this,arguments);try{if(!files.length&&raw){const V=AI.view.slice(n0);if(!aiFailed(V))aicxRegister(raw,V);}}catch(e){}};}catch(e){}
 
 </script>
 </body>
