@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.28-FO';
+const BUILD='2026.12.28-FP';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -20054,7 +20054,7 @@ posPrnConnect=async function(C,silent){C=C||posPrnCfg();try{
  window._posPrnErr='';if(!silent)toast('✅ تم الاتصال بطابعة الكاشير: '+window._posPrn.name);return true;}
  catch(e){window._posPrn=null;const why=posPrnWhy(e,C.conn);window._posPrnErr=why;if(!silent&&!/^لم تُختر طابعة/.test(why))posPrnFailDlg(why,C.conn);return false;}};
 function posPrnFailDlg(why,conn){openM(`<h3>⚠️ تعذّر ربط الطابعة${conn=='usb'?' عبر USB':conn=='serial'?' عبر منفذ COM':''}</h3><p>${esc(why)}</p>
- <div class="card" style="border-inline-start:4px solid #16a34a"><b>✅ الحل لطابعة مثبتة على ويندوز (مثل طابعتك الحالية)</b><p style="font-size:13px;margin:4px 0">استخدم طابعة ويندوز نفسها مع <b>الطباعة الصامتة</b>: يطبع الإيصال مباشرة بدون أي نافذة. اجعل الطابعة الحرارية «الطابعة الافتراضية» في ويندوز ثم شغّل الكاشير من المُشغّل الذي سينزل الآن.</p>
+ <div class="card" style="border-inline-start:4px solid #16a34a"><b>✅ بديل مضمون: طابعة ويندوز بدون نافذة</b><p style="font-size:13px;margin:4px 0">استخدم طابعة ويندوز نفسها مع <b>الطباعة الصامتة</b>: يطبع الإيصال مباشرة بدون أي نافذة. اجعل الطابعة الحرارية «الطابعة الافتراضية» في ويندوز ثم شغّل الكاشير من المُشغّل الذي سينزل الآن.</p>
  <button class="btn g" onclick="posPrnUseWindows()">🔇 استخدام طابعة ويندوز بدون نافذة + تنزيل المُشغّل</button></div>
  <p class="muted" style="font-size:12px">الربط المباشر (USB/COM/بلوتوث) يناسب الطابعات غير المثبتة على ويندوز، أو التي ينشئ تعريفها منفذ COM افتراضيًا (Virtual COM).</p><div class="bar"><button class="btn o" onclick="closeM()">إغلاق</button></div>`);}
 function posPrnUseWindows(){const C=Object.assign(posPrnCfg(),{mode:'system',auto:true});localStorage.setItem('erp_posprn',JSON.stringify(C));window._posPrn=null;closeM();try{if(ST.posApp&&typeof posAppBat=='function')posAppBat();else if(typeof kioskLauncherBat=='function')kioskLauncherBat();}catch(e){}toast('✅ ستطبع الإيصالات على طابعة ويندوز الافتراضية — شغّل الكاشير من المُشغّل للطباعة بدون نافذة');}
@@ -20239,6 +20239,34 @@ function hrxBadgeShow(n){const el=document.getElementById('nav_hr');if(!el)retur
 try{const _saHB=screenApp;screenApp=function(){const r=_saHB.apply(this,arguments);try{setTimeout(hrxBadge,1200);}catch(e){}return r;};}catch(e){}
 setInterval(()=>{try{if(!document.hidden){window._hxbAt=0;hrxBadge();}}catch(e){}},300000);
 try{const _dpHB=dbPut;dbPut=async function(c){const r=await _dpHB.apply(this,arguments);try{if(/^hr_(req|viol|handover)$/.test(c)){window._hxbAt=0;setTimeout(hrxBadge,400);}}catch(e){}return r;};}catch(e){}
+
+
+/* ===== FP-1: receipt printing restored to the behaviour that worked before FN, keeping only the real fixes
+   • no forced page height (a custom height that the thermal driver does not know made it pick another, very long paper);
+     the receipt keeps the original page CSS, so the Windows thermal driver trims it as before and PDF stays correct
+   • the receipt is still sent ONCE (image-load fallback timer cannot print it a second time)
+   • direct USB/COM pairing uses the original tolerant connection again (FN made it refuse printers it used to print to);
+     the explanation dialog appears only when the printer really cannot be opened
+   • if a direct print fails half-way, the receipt is not printed a second time through the Windows printer ===== */
+posPrintHtml=function(html){if(ST.posApp&&window.Android&&Android.printHtml){try{Android.printHtml(html,'POS');return;}catch(e){}}
+ if(Date.now()-(window._prnSkipOnce||0)<4000){window._prnSkipOnce=0;toast('⚠️ أُرسل جزء من الإيصال للطابعة ثم انقطع الاتصال — تحقق من الطابعة وأعد الطباعة من «فواتير نقطة البيع» إن لزم');return;}
+ try{html=hijriDecorate(html);}catch(e){}
+ let f=document.getElementById('pos_pf');if(f)f.remove();f=document.createElement('iframe');f.id='pos_pf';f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';document.body.appendChild(f);
+ const d=f.contentWindow.document;d.open();d.write(html);d.close();let done=false;const go=()=>{if(done)return;done=true;try{f.contentWindow.focus();f.contentWindow.print();}catch(e){}};
+ const imgs=[...d.images];if(!imgs.length)setTimeout(go,150);else{let n=0;const one=()=>{if(++n>=imgs.length)setTimeout(go,100);};imgs.forEach(i=>{if(i.complete)one();else{i.onload=one;i.onerror=one;}});setTimeout(go,2500);}};
+posPrnConnect=async function(C,silent){C=C||posPrnCfg();try{
+ if(C.conn=='usb'){if(!navigator.usb)throw new Error('المتصفح لا يدعم USB المباشر — استخدم Chrome أو Edge');let dev=(await navigator.usb.getDevices())[0];if(!dev){if(silent)return false;dev=await navigator.usb.requestDevice({filters:[]});}
+  if(!dev.opened)await dev.open();if(dev.configuration===null)await dev.selectConfiguration(1);let ep=null,itf=null;for(const i of dev.configuration.interfaces){for(const a of i.alternates){const e=a.endpoints.find(e=>e.direction=='out'&&e.type=='bulk');if(e){ep=e;itf=i;break;}}if(ep)break;}if(!ep)throw new Error('لم يُعثر على منفذ إرسال في الطابعة');try{await dev.claimInterface(itf.interfaceNumber);}catch(e){}
+  window._posPrn={name:dev.productName||'USB',write:async u=>{let sent=0;try{for(let i=0;i<u.length;i+=16384){await dev.transferOut(ep.endpointNumber,u.slice(i,i+16384));sent+=16384;}}catch(e){if(sent>0)window._prnSkipOnce=Date.now();throw e;}}};}
+ else if(C.conn=='serial'){if(!navigator.serial)throw new Error('المتصفح لا يدعم المنافذ التسلسلية — استخدم Chrome أو Edge على الكمبيوتر');let port=(await navigator.serial.getPorts())[0];if(!port){if(silent)return false;port=await navigator.serial.requestPort();}
+  if(!port.writable)await port.open({baudRate:+C.baud||9600});const wr=port.writable.getWriter();window._posPrn={name:'COM',write:async u=>{await wr.write(u);}};}
+ else{if(!navigator.bluetooth)throw new Error('المتصفح لا يدعم البلوتوث المباشر');let dev=null;if(navigator.bluetooth.getDevices){try{dev=(await navigator.bluetooth.getDevices())[0]||null;}catch(e){}}if(!dev){if(silent)return false;dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:BLE_SVCS});}
+  const srv=await dev.gatt.connect();let ch=null;for(const s2 of await srv.getPrimaryServices()){for(const c of await s2.getCharacteristics()){if(c.properties.writeWithoutResponse||c.properties.write){ch=c;break;}}if(ch)break;}if(!ch)throw new Error('لم يُعثر على خاصية كتابة في الطابعة');
+  window._posPrn={name:dev.name||'Bluetooth',write:async u=>{const n=ch.properties.writeWithoutResponse?180:100;for(let i=0;i<u.length;i+=n){const part=u.slice(i,i+n);if(ch.properties.writeWithoutResponse)await ch.writeValueWithoutResponse(part);else await ch.writeValue(part);}}};}
+ window._posPrnErr='';if(!silent)toast('✅ تم الاتصال بطابعة الكاشير: '+window._posPrn.name);return true;}
+ catch(e){window._posPrn=null;const raw=String(e&&e.message||e||'');const cancel=/cancel|No device selected|No port selected|chosen|aborted/i.test(raw);
+  const why=cancel?(C.conn=='serial'?'لم يُختر منفذ. إن كانت القائمة فارغة فالطابعة ليس لها منفذ COM.':''):(C.conn=='usb'&&/Access denied|SecurityError/i.test(raw)?'ويندوز يمنع فتح هذه الطابعة عبر USB لأنها محجوزة لتعريفها ('+raw+').':raw);
+  window._posPrnErr=why;if(!silent&&why)posPrnFailDlg(why,C.conn);return false;}};
 
 </script>
 </body>
