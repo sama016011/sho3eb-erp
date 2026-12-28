@@ -105,8 +105,8 @@ function TunCheck($u) {
       }
     }
     $pub = TunPublic $u
-    if ($pub -eq 'missing' -and ((Get-Date) - $S.tunStart).TotalSeconds -gt 45) { $S['tunErr'] = 'the link does not exist on Cloudflare (NXDOMAIN) - tunnel is not connected'; $S.dnsNote = ''; return $false }
-    if ((TunRegistered) -and $pub -ne 'missing') { $S['tunErr'] = ''; $S.dnsNote = 'local DNS cannot resolve the new link yet - tunnel is registered with Cloudflare'; return $true }
+    if ($pub -eq 'missing' -and ((Get-Date) - $S.tunStart).TotalSeconds -gt 1500) { $S['tunErr'] = 'the link does not exist on Cloudflare (NXDOMAIN) - tunnel is not connected'; $S.dnsNote = ''; return $false }
+    if ((TunRegistered)) { $S['tunErr'] = ''; $S.dnsNote = $(if ($pub -eq 'missing') { 'new link registered - Cloudflare is still publishing its name (can take 10-20 minutes)' } else { 'local DNS cannot resolve the new link yet - tunnel is registered with Cloudflare' }); return $true }
   }
   return $false
 }
@@ -339,7 +339,7 @@ while ($true) {
         $since = ((Get-Date) - $S.lastTunRestart).TotalSeconds
         $wait = $(if ($S.tunRestarts -gt 8) { 600 } elseif ($S.tunRestarts -gt 4) { 240 } else { 90 })
         $missing = (('' + $S['tunErr']) -match 'NXDOMAIN')
-        if (((TunDead) -or $missing -or ($S.tunFail -ge 3 -and $age -gt 90)) -and ($since -gt $wait -or ($missing -and $since -gt 60))) {
+        if (((TunDead) -or $missing -or ($S.tunFail -ge 3 -and $age -gt 90)) -and $since -gt $wait) {
           if (NetOk) { StartTunnel ($(if (TunDead) { 'tunnel expired on Cloudflare' } else { 'public link not answering' })); Heal 'tunnel replaced' }
           else { $S.lastErr = 'no internet connection' }
         }
