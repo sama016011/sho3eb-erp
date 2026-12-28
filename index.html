@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.28-FW';
+const BUILD='2026.12.28-FX';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -20485,6 +20485,21 @@ async function svRelayOff(code){if(!confirm('إيقاف الرابط الثاب�
 try{const _sdpFW=svDiagPaint;svDiagPaint=async function(code){await _sdpFW.apply(this,arguments);try{const b=$('#svd_body');const s=svByCode(code);if(!b||!s||s.kind=='supabase'||svRelayHost(code)==null&&!(s.specs||{}).relay_url)return;const sp=s.specs||{};const bar=[...b.querySelectorAll('.bar')].pop();
  const st=sp.relay_url?(sp.relay_ok?`✅ الرابط الثابت يعمل: <span dir="ltr">${esc(sp.relay_url)}</span>`:`⏳ الرابط الثابت مُعدّ ولا يعمل الآن (${esc(sp.relay_err||'يعيد المحاولة')}) — تعمل البرامج عبر رابط Cloudflare مؤقتًا`):'🔗 لا يوجد رابط ثابت — الرابط الحالي مؤقت من Cloudflare ويتغير عند الانقطاع';
  b.insertAdjacentHTML('beforeend',`<div class="card" style="margin-top:8px;font-size:13px">${st}<div class="bar" style="margin-top:6px">${sp.relay_url?`<button class="btn o s" onclick="svRelayOff('${code}')">إيقاف الرابط الثابت</button>`:`<button class="btn g" onclick="svRelaySetup('${code}')">🔗 إعداد رابط ثابت مجاني عبر سيرفر Oracle</button>`}</div></div>`);}catch(e){}};}catch(e){}
+
+
+/* ===== FX-1: super panel server list — every local server shows whether its address is FIXED (🔗 through the Oracle server / own
+   sslip link) or TEMPORARY (☁️ Cloudflare, changes after an internet drop) with a one-click «🔗 تثبيت الرابط»; the overview warns about
+   servers still on a temporary link and about a fixed link that is down ===== */
+function svLinkKind(x){const u=String(x.url||'');const sp=x.specs||{};if(x.kind=='supabase'||x.code=='S1')return 'main';if(/\/relay\/S\d+/.test(u))return 'relay';if(/sslip\.io/.test(u))return 'stable';if(sp.relay_url)return 'relaydown';return 'temp';}
+function svLinkBadge(x){const k=svLinkKind(x);if(k=='main')return '';const H=typeof svRelayHost=='function'?svRelayHost(x.code):null;
+ return {relay:`<span class="pill" style="background:#dcfce7;color:#166534;font-size:11px" title="رابط ثابت عبر سيرفر Oracle — لا يتغير عند انقطاع الإنترنت">🔗 رابط ثابت</span>`,
+  stable:`<span class="pill" style="background:#dcfce7;color:#166534;font-size:11px" title="رابط ثابت خاص بالسيرفر">🔗 رابط ثابت</span>`,
+  relaydown:`<span class="pill" style="background:#fef3c7;color:#92400e;font-size:11px" title="${esc((x.specs||{}).relay_err||'')}">⏳ الرابط الثابت متوقف — يعمل مؤقتًا عبر Cloudflare</span>`,
+  temp:`<span class="pill" style="background:#e0f2fe;color:#075985;font-size:11px" title="رابط Cloudflare المؤقت يتغير بعد انقطاع الإنترنت وقد يحتاج 10–20 دقيقة للنشر">☁️ رابط مؤقت</span>${H&&x.kind!='supabase'?` <button class="btn g s" onclick="svRelaySetup('${esc(x.code)}')">🔗 تثبيت الرابط</button>`:''}`}[k]||'';}
+try{const _slFX=scLoadServers;scLoadServers=async function(quiet){const r=await _slFX.apply(this,arguments);try{const L=$('#sv_list');if(L&&!quiet){L.querySelectorAll('table tr').forEach(tr=>{const c=tr.cells&&tr.cells[0];if(!c||tr.querySelector('.svlk'))return;const code=c.textContent.trim();const x=SERVERS.find(s=>s.code==code);if(!x)return;const b=svLinkBadge(x);if(b&&tr.cells[1])tr.cells[1].insertAdjacentHTML('beforeend',`<div class="svlk" style="margin-top:3px">${b}</div>`);});}}catch(e){}return r;};}catch(e){}
+try{const _ovFX=svOverview;svOverview=function(){let h=_ovFX.apply(this,arguments);try{const tmp=SERVERS.filter(x=>x.kind!='supabase'&&x.code!='S1'&&x.online&&svLinkKind(x)=='temp');const dn=SERVERS.filter(x=>svLinkKind(x)=='relaydown');const H=typeof svRelayHost=='function';
+ const msg=[...dn.map(x=>`⏳ ${esc(x.name)} (${esc(x.code)}): الرابط الثابت متوقف حاليًا (${esc((x.specs||{}).relay_err||'يعيد المحاولة تلقائيًا')}) — يعمل عبر Cloudflare مؤقتًا <a href="#" onclick="svConnDiag('${esc(x.code)}');return false">🩺</a>`),...tmp.map(x=>`☁️ ${esc(x.name)} (${esc(x.code)}) يعمل برابط مؤقت يتغير عند انقطاع الإنترنت${H&&svRelayHost(x.code)?` — <a href="#" onclick="svRelaySetup('${esc(x.code)}');return false">🔗 تثبيت الرابط مجانًا</a>`:''}`)];
+ if(msg.length)h+=`<div class="card" style="border-inline-start:4px solid #2563eb;font-size:13px;margin-bottom:8px">${msg.join('<br>')}</div>`;}catch(e){}return h;};}catch(e){}
 
 </script>
 </body>
