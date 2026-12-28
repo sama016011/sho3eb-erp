@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.28-FS';
+const BUILD='2026.12.28-FT';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -20375,6 +20375,30 @@ try{const _pdsFS=prnDialogSeen;prnDialogSeen=function(ms){_pdsFS.apply(this,argu
    updated launcher, so the fix reaches every cashier device by itself */
 setTimeout(()=>{try{if(!ST.user||ST.isSuper)return;const isPos=ST.posApp||/kiosk=1|app=pos/.test(location.search);if(!isPos||!prnIsKiosk()||/[?&]lv=3/.test(location.search)||sessionStorage.getItem('lv3ask'))return;sessionStorage.setItem('lv3ask','1');
  openM(`<h3 style="margin-top:0">🖨️ تحديث مُشغّل الطباعة الصامتة</h3><p>هذا الجهاز يعمل بمُشغّل قديم. المُشغّل الجديد يضبط الطباعة تلقائيًا على الطابعة الحرارية ويطبع بدون أي نافذة.</p><ol style="font-size:13px;line-height:1.8;padding-inline-start:20px"><li>اضغط «تنزيل المُشغّل الجديد».</li><li>استبدل به اختصار الكاشير القديم على سطح المكتب وشغّله مرة واحدة.</li></ol><div class="bar"><button class="btn g" onclick="closeM();if(ST.posApp&&typeof posAppBat=='function')posAppBat();else kioskLauncherBat()">⬇️ تنزيل المُشغّل الجديد</button><button class="btn o" onclick="closeM()">لاحقًا</button></div>`);}catch(e){}},6000);
+
+
+/* ===== FT-1: «⚙️ تجهيز جهاز الكاشير للطباعة الصامتة» — ONE run per device, then the main program, the installed cashier app and
+   any Chrome/Edge window print receipts silently, in the normal window, with no launcher afterwards:
+   • adds --kiosk-printing to every Chrome / Edge shortcut on the device (desktop, Start menu, taskbar, installed web apps)
+   • stops Chrome / Edge from staying in the background without it (BackgroundModeEnabled, StartupBoostEnabled)
+   • prints to the Windows default printer and makes the thermal printer the default automatically (PRN_PREP)
+   • restarts the browser once with the program open ===== */
+function prnSetupBat(){const url=ST.posApp?posAppLink():siteBase()+'?c='+encodeURIComponent(ST.companyParam||(ST.company&&(ST.company.link||ST.company.code))||'');const U=url.replace(/%/g,'%%');
+ const PS="powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s=New-Object -ComObject WScript.Shell; $dirs=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'),[Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('CommonPrograms'),(Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch')); foreach($d in $dirs){ if(Test-Path $d){ Get-ChildItem -Path $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try{ $l=$s.CreateShortcut($_.FullName); if($l.TargetPath -match 'chrome(_proxy)?\\.exe|msedge(_proxy)?\\.exe' -and $l.Arguments -notmatch 'kiosk-printing'){ $l.Arguments=('--kiosk-printing '+$l.Arguments).Trim(); $l.Save() } }catch{} } } }\" >nul 2>&1";
+ const L=['@echo off','title Sho3eb - silent printing setup','echo Preparing this device for silent receipt printing...','set "URL='+U+'"',
+  'taskkill /F /IM chrome.exe >nul 2>&1','taskkill /F /IM msedge.exe >nul 2>&1','timeout /t 2 /nobreak >nul',...PRN_PREP(),
+  'reg add "HKCU\\Software\\Policies\\Google\\Chrome" /v BackgroundModeEnabled /t REG_DWORD /d 0 /f >nul 2>&1',
+  'reg add "HKCU\\Software\\Policies\\Microsoft\\Edge" /v BackgroundModeEnabled /t REG_DWORD /d 0 /f >nul 2>&1',
+  'reg add "HKCU\\Software\\Policies\\Microsoft\\Edge" /v StartupBoostEnabled /t REG_DWORD /d 0 /f >nul 2>&1',PS,
+  'set "CH=%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"','if not exist "%CH%" set "CH=%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe"','if not exist "%CH%" set "CH=%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"',
+  'if exist "%CH%" ( start "" "%CH%" --kiosk-printing "%URL%" ) else ( start "" msedge --kiosk-printing "%URL%" )','echo Done. Receipts will now print silently.','timeout /t 3 /nobreak >nul','exit /b'];
+ blobSave(new Blob([L.join('\r\n')+'\r\n'],{type:'application/octet-stream'}),'Sho3eb-Silent-Print-Setup.bat');localStorage.setItem('erp_prn_setup',String(Date.now()));
+ openM(`<h3 style="margin-top:0">⚙️ تجهيز الجهاز للطباعة الصامتة</h3><p>نزل ملف <b dir="ltr">Sho3eb-Silent-Print-Setup.bat</b> — شغّله <b>مرة واحدة فقط</b> على هذا الجهاز (من التنزيلات ← نقرتين). سيغلق المتصفح لحظات ثم يفتح البرنامج من جديد.</p><p>بعدها يطبع البرنامج الرئيسي وبرنامج الكاشير المثبّت الإيصالات على الطابعة الحرارية <b>بدون أي نافذة</b>، من نوافذك المعتادة بدون أي مُشغّل.</p><p class="muted" style="font-size:12px">إن نبّه برنامج الحماية اختر «السماح». إن أُضيف اختصار جديد للمتصفح لاحقًا (أو بعد تحديث كبير للمتصفح) شغّل الملف مرة أخرى.</p><div class="bar"><button class="btn o" onclick="closeM()">تم</button></div>`);}
+// the "why did the print window appear" help now leads with the one-time device setup
+try{const _pdsFT=prnDialogSeen;prnDialogSeen=function(ms){_pdsFT.apply(this,arguments);setTimeout(()=>{try{const mb=$('#mbox');if(!mb||$('#pst_b'))return;const c=mb.querySelector('.card');if(c)c.insertAdjacentHTML('beforebegin',`<div class="card" style="border-inline-start:4px solid #2563eb;background:var(--bg2)"><b>⭐ الحل الدائم — تجهيز هذا الجهاز مرة واحدة</b><p style="font-size:13px;margin:4px 0">بعده يطبع البرنامج الرئيسي وبرنامج الكاشير بدون نافذة من نوافذهما المعتادة، بدون مُشغّل.</p><button id="pst_b" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة</button></div>`);}catch(e){}},750);};}catch(e){}
+try{const _spwFT=silentPrintWizard;silentPrintWizard=function(){const r=_spwFT.apply(this,arguments);setTimeout(()=>{try{const mb=$('#mbox');if(!mb||$('#pst_w'))return;const h=mb.querySelector('h3');if(h)h.insertAdjacentHTML('afterend',`<div class="card" style="border-inline-start:4px solid #2563eb"><b>⭐ الأسهل: تجهيز هذا الجهاز مرة واحدة</b><p style="font-size:13px;margin:4px 0">يطبع البرنامج الرئيسي وبرنامج الكاشير بدون نافذة من نوافذهما المعتادة على الطابعة الحرارية.</p><button id="pst_w" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة</button></div>`);}catch(e){}},80);return r;};}catch(e){}
+try{const _pmmFT=posMainMenuDlg;posMainMenuDlg=function(){_pmmFT.apply(this,arguments);try{const g=$('#mbox div[style*="display:grid"]');if(g&&!$('#pst_m'))g.insertAdjacentHTML('afterbegin','<button id="pst_m" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة (مرة واحدة)</button>');}catch(e){}};}catch(e){}
+try{const _pamFT=posAppMenuDlg;posAppMenuDlg=function(){const r=_pamFT.apply(this,arguments);setTimeout(()=>{try{const p=$('#pm_prn');if(p&&!$('#pst_a'))p.insertAdjacentHTML('beforebegin','<button id="pst_a" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة (مرة واحدة)</button>');}catch(e){}},140);return r;};}catch(e){}
 
 </script>
 </body>
