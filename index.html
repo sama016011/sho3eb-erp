@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.28-FP';
+const BUILD='2026.12.28-FQ';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -20267,6 +20267,74 @@ posPrnConnect=async function(C,silent){C=C||posPrnCfg();try{
  catch(e){window._posPrn=null;const raw=String(e&&e.message||e||'');const cancel=/cancel|No device selected|No port selected|chosen|aborted/i.test(raw);
   const why=cancel?(C.conn=='serial'?'لم يُختر منفذ. إن كانت القائمة فارغة فالطابعة ليس لها منفذ COM.':''):(C.conn=='usb'&&/Access denied|SecurityError/i.test(raw)?'ويندوز يمنع فتح هذه الطابعة عبر USB لأنها محجوزة لتعريفها ('+raw+').':raw);
   window._posPrnErr=why;if(!silent&&why)posPrnFailDlg(why,C.conn);return false;}};
+
+
+/* ===== FQ-1: company type & activity are read-only in the company settings — changed from the super panel only.
+   Saving the type from the super panel keeps the other company details (foreign name…) ===== */
+try{const _bwFQ=bcWizard;bcWizard=function(first){if(!ST.isSuper){if(!first)toast('🔒 نوع المنشأة ونشاطها يُعدَّلان من واجهة المشرف العام فقط');return;}return _bwFQ.apply(this,arguments);};}catch(e){}
+try{const _bwsFQ=bcWizardSave;bcWizardSave=async function(){if(!ST.isSuper)return toast('🔒 يُعدَّل من واجهة المشرف العام فقط');return _bwsFQ.apply(this,arguments);};}catch(e){}
+function bcLockUi(){['#bc_set','#bc_bp'].forEach(sel=>{const c=$(sel);if(!c||c.dataset.lock)return;c.dataset.lock=1;c.querySelectorAll('button').forEach(b=>{if(/bcWizard/.test(b.getAttribute('onclick')||''))b.outerHTML='<span class="pill" style="background:var(--bg2);font-size:12px" title="يُعدَّل من واجهة المشرف العام فقط">🔒 يُعدَّل من واجهة المشرف العام</span>';});});}
+try{const _bpFQ=PAGES.bizprof;if(_bpFQ)PAGES.bizprof=async function(){const r=await _bpFQ.apply(this,arguments);try{bcLockUi();}catch(e){}return r;};}catch(e){}
+try{const _rpcFQ=rpc;rpc=async function(fn,args){if(fn=='erp_company_meta_set'&&args&&args._company&&args._meta){try{const cur=(await _rpcFQ('erp_company_meta_get',{_company:args._company}))||{};delete cur._at;args=Object.assign({},args,{_meta:Object.assign({},cur,args._meta)});return _rpcFQ.call(this,fn,args);}catch(e){}}return _rpcFQ.apply(this,arguments);};}catch(e){}
+
+/* ===== FQ-2: company settings tabs are fixed — every section has a known tab and a known position, sections added later are
+   placed (and hidden/shown) the moment they appear, so nothing jumps between tabs while the page loads ===== */
+const SET_MAP={co:['=الشركة','bc_set','hj_card','@بيانات الشركة وترويسة','@رابط الشركة','@شعار الشركة','fx_card','fp_card','@فترة التجربة'],
+ docs:['dx_set','qx_set','@دورة اعتماد','@إرجاع وإلغاء','@المستودع الافتراضي','@المدد الافتراضية','br_card','ctl_card'],
+ inv:['cx_set','bt_card','an_cfg'],sales:[],
+ pos:['@إعدادات نقاط البيع','posx_set','pa_card','kx_card','pm_card','rc_card','@أجهزة نقاط البيع'],
+ print:['@قوالب الطباعة','@هيئة الزكاة'],apps:['ai_card','mini_card','@السيرفر','sup_card'],look:['@المظهر','=الحساب'],more:[]};
+function setKeyOf(c){return {id:c.id||'',h:((c.querySelector('h3,h2,b,label')||{}).textContent||'').trim()};}
+function setPlace(c){const k=setKeyOf(c);let ti=0;for(const [t,L] of Object.entries(SET_MAP)){for(let i=0;i<L.length;i++){const x=L[i];if(x[0]=='@'?k.h.includes(x.slice(1)):x[0]=='='?k.h==x.slice(1):k.id==x)return {tab:t,rank:ti*100+i};}ti++;}
+ const t=setTabOf(c);return {tab:t,rank:Object.keys(SET_MAP).indexOf(t)*100+90};}
+setTabsApply=function(){const b=$('#body');if(!b||ST.page!='settings')return;window._setBusy=1;try{const mc=$('#mod_card');if(mc)mc.remove();
+ const cards=[...b.children].filter(c=>c.id!='set_tabs'&&(c.classList.contains('card')||c.tagName=='DIV'));let seq=+(b.dataset.seq||0);
+ cards.forEach(c=>{if(!c.dataset.stab||!c.dataset.srank){const p=setPlace(c);c.dataset.stab=p.tab;c.dataset.srank=p.rank;c.dataset.sord=++seq;}});b.dataset.seq=seq;
+ const sorted=[...cards].sort((a,b2)=>(+a.dataset.srank-+b2.dataset.srank)||(+a.dataset.sord-+b2.dataset.sord));let bar=$('#set_tabs');if(!bar){bar=document.createElement('div');bar.id='set_tabs';bar.className='set-tabs';}
+ if(b.firstElementChild!==bar)b.prepend(bar);let prev=bar;sorted.forEach(c=>{if(prev.nextElementSibling!==c)prev.after(c);prev=c;});
+ const used=new Set(cards.map(c=>c.dataset.stab));let cur=sessionStorage.getItem('erp_stab')||'co';if(!used.has(cur))cur=SET_TABS.find(t=>used.has(t[0]))?.[0]||'co';
+ const html=SET_TABS.filter(t=>used.has(t[0])).map(t=>`<button class="${t[0]==cur?'on':''}" onclick="setTabGo('${t[0]}')">${t[1]} <span class="n">${cards.filter(c=>c.dataset.stab==t[0]).length}</span></button>`).join('');if(bar.innerHTML!==html)bar.innerHTML=html;
+ cards.forEach(c=>{const v=c.dataset.stab==cur?'':'none';if(c.style.display!==v)c.style.display=v;});bcLockUi();}finally{setTimeout(()=>{window._setBusy=0;},0);}};
+(function(){try{new MutationObserver(ms=>{if(ST.page!='settings'||window._setBusy)return;const b=$('#body');if(!b)return;if(ms.some(m=>m.target===b&&m.addedNodes.length))setTabsApply();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})();
+
+/* ===== FQ-3: password boxes of the cashier (shift opening, cashier sign-in, cashier menu, supervisor dialogs) get an on-screen
+   keyboard-language switch «⌨️ ع / EN», because kiosk mode blocks the Windows language switch. The pressed keys are typed in the
+   chosen layout (Arabic 101 / English US) whatever the Windows keyboard is ===== */
+const KB_AR={KeyQ:['ض','َ'],KeyW:['ص','ً'],KeyE:['ث','ُ'],KeyR:['ق','ٌ'],KeyT:['ف','لإ'],KeyY:['غ','إ'],KeyU:['ع','‘'],KeyI:['ه','÷'],KeyO:['خ','×'],KeyP:['ح','؛'],BracketLeft:['ج','<'],BracketRight:['د','>'],KeyA:['ش','ِ'],KeyS:['س','ٍ'],KeyD:['ي',']'],KeyF:['ب','['],KeyG:['ل','لأ'],KeyH:['ا','أ'],KeyJ:['ت','ـ'],KeyK:['ن','،'],KeyL:['م','/'],Semicolon:['ك',':'],Quote:['ط','"'],KeyZ:['ئ','~'],KeyX:['ء','ْ'],KeyC:['ؤ','}'],KeyV:['ر','{'],KeyB:['لا','لآ'],KeyN:['ى','آ'],KeyM:['ة','’'],Comma:['و',','],Period:['ز','.'],Slash:['ظ','؟'],Backquote:['ذ','ّ'],Backslash:['\\','|']};
+const KB_EN=(()=>{const o={};'abcdefghijklmnopqrstuvwxyz'.split('').forEach(c=>o['Key'+c.toUpperCase()]=[c,c.toUpperCase()]);Object.assign(o,{BracketLeft:['[','{'],BracketRight:[']','}'],Semicolon:[';',':'],Quote:["'",'"'],Comma:[',','<'],Period:['.','>'],Slash:['/','?'],Backquote:['`','~'],Backslash:['\\','|'],Minus:['-','_'],Equal:['=','+']});return o;})();
+const KB_DIG={Digit1:['1','!'],Digit2:['2','@'],Digit3:['3','#'],Digit4:['4','$'],Digit5:['5','%'],Digit6:['6','^'],Digit7:['7','&'],Digit8:['8','*'],Digit9:['9','('],Digit0:['0',')'],Minus:['-','_'],Equal:['=','+'],Space:[' ',' ']};
+function kbMode(){return localStorage.getItem('erp_kbmode')||'auto';}
+function kbLbl(){return {auto:'⌨️ تلقائي',ar:'⌨️ ع',en:'⌨️ EN'}[kbMode()];}
+function kbCycle(){const n={auto:'ar',ar:'en',en:'auto'}[kbMode()];localStorage.setItem('erp_kbmode',n);document.querySelectorAll('.kb-sw').forEach(b=>{b.textContent=kbLbl();b.title=kbTitle();});toast({auto:'لغة الكتابة: حسب لوحة مفاتيح ويندوز',ar:'لغة الكتابة: عربي',en:'لغة الكتابة: إنجليزي'}[n]);}
+function kbTitle(){return 'تغيير لغة الكتابة في خانة كلمة المرور (تلقائي ← عربي ← إنجليزي)';}
+function kbAttach(inp){if(!inp||inp._kb)return;inp._kb=1;const b=document.createElement('button');b.type='button';b.className='btn o s kb-sw';b.tabIndex=-1;b.textContent=kbLbl();b.title=kbTitle();b.style.cssText='margin-inline-start:4px;white-space:nowrap;flex:0 0 auto';b.onmousedown=e=>e.preventDefault();b.onclick=e=>{e.preventDefault();kbCycle();inp.focus();};
+ const host=inp.closest('.pw-wrap')||inp;host.insertAdjacentElement('afterend',b);const par=b.parentNode;if(par&&getComputedStyle(par).display!='flex'){const w=document.createElement('div');w.style.cssText='display:flex;align-items:center;gap:4px';par.insertBefore(w,host);w.appendChild(host);w.appendChild(b);host.style.flex='1';}
+ inp.addEventListener('keydown',e=>{const md=kbMode();if(md=='auto'||e.ctrlKey||e.altKey||e.metaKey)return;const M=md=='ar'?KB_AR:KB_EN;const v=(M[e.code]||KB_DIG[e.code]);if(!v)return;e.preventDefault();const ch=v[e.shiftKey?1:0];const s=inp.selectionStart??inp.value.length,t=inp.selectionEnd??inp.value.length;inp.setRangeText(ch,s,t,'end');inp.dispatchEvent(new Event('input',{bubbles:true}));});}
+(function(){try{new MutationObserver(()=>{document.querySelectorAll('input.pw-any').forEach(kbAttach);}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})();
+
+/* ===== FQ-4: cashier screen shows no «التواصل»، «المواعيد» or «المهام» (main program POS screen and the cashier app) ===== */
+(function(){const st=document.createElement('style');st.textContent='body.cashier-ui #commbtn,body.cashier-ui #tasksbtn,body.cashier-ui #rmdbtn,body.cashier-ui #commpanel,body.cashier-ui #taskspanel,body.cashier-ui #hrx_btn{display:none!important}';document.head.appendChild(st);
+ const upd=()=>{try{const on=!!(ST.posApp||ST.appMode=='pos'||/^(pos|posday|posinv|dayclose)$/.test(ST.page||''));document.body.classList.toggle('cashier-ui',on);if(on){['commpanel','taskspanel'].forEach(i=>{const p=document.getElementById(i);if(p)p.style.display='none';});}}catch(e){}};setInterval(upd,400);try{const _goFQ=go;go=function(){const r=_goFQ.apply(this,arguments);setTimeout(upd,0);return r;};}catch(e){}})();
+
+/* ===== FQ-5: «🔌 تعريف الطابعة مباشرة» — the program talks to the thermal printer itself (ESC/POS): exact receipt length, automatic
+   cut, silent, no Windows driver. Step-by-step guide for USB (WinUSB), COM (serial with speed test) and Bluetooth, then a test ===== */
+function prnDirectWizard(){const C=posPrnCfg();const on=C.mode=='direct';
+ openM(`<h3 style="margin-top:0">🔌 تعريف الطابعة مباشرة بدون تعريف ويندوز</h3><p class="muted" style="margin-top:0">يتحكم البرنامج في الطابعة الحرارية بنفسه بأوامر ESC/POS: الإيصال بطوله الحقيقي، قص تلقائي، فتح الدرج، وبدون أي نافذة طباعة.${on?' — <b class="ok">الوضع الحالي: مباشر ('+esc(C.conn)+')'+(window._posPrn?' متصل: '+esc(window._posPrn.name):'')+'</b>':''}</p>
+ <div class="card"><b>① طابعة USB (مثل بيكسيلون / Xprinter)</b><ol style="font-size:13px;line-height:1.9;margin:6px 0;padding-inline-start:20px">
+  <li>ويندوز يحجز الطابعة لتعريفها، فيلزم تحويلها لتعريف عام مرة واحدة: نزّل برنامج <b>Zadig</b> المجاني من موقعه الرسمي <span dir="ltr">zadig.akeo.ie</span>.</li>
+  <li>افتحه، ومن قائمة <b>Options</b> اختر <b>List All Devices</b>، ثم اختر الطابعة من القائمة (اسمها أو <span dir="ltr">USB Printing Support</span>).</li>
+  <li>اختر <b dir="ltr">WinUSB</b> واضغط <b dir="ltr">Replace Driver</b> وانتظر حتى ينتهي، ثم أعد توصيل كابل الطابعة.</li>
+  <li>اضغط الزر التالي واختر الطابعة.</li></ol>
+  <button class="btn g" onclick="prnDirectPair('usb')">🔌 ربط الطابعة عبر USB</button><p class="muted" style="font-size:11px;margin:6px 0 0">بعد التحويل تطبع الطابعة من البرنامج فقط. للرجوع لتعريف ويندوز: إدارة الأجهزة ← الطابعة ← إلغاء تثبيت الجهاز ثم أعد توصيلها.</p></div>
+ <div class="card"><b>② طابعة بمنفذ COM (تسلسلي أو USB-Serial)</b><div class="bar" style="flex-wrap:wrap;margin-top:6px"><label style="margin:0">السرعة</label><select id="pdw_baud" style="width:auto">${[9600,19200,38400,57600,115200].map(b=>`<option ${+C.baud==b?'selected':''}>${b}</option>`).join('')}</select><button class="btn g" onclick="prnDirectPair('serial')">🔌 ربط عبر COM</button></div><p class="muted" style="font-size:11px;margin:6px 0 0">إن خرجت رموز غريبة جرّب سرعة أخرى (الأكثر شيوعًا 9600 أو 115200).</p></div>
+ <div class="card"><b>③ طابعة بلوتوث</b><div style="margin-top:6px"><button class="btn o" onclick="prnDirectPair('ble')">📶 ربط عبر البلوتوث</button></div></div>
+ <div id="pdw_m" class="muted" style="min-height:18px"></div><div class="bar"><button class="btn o" onclick="spwTest()">🧾 طباعة إيصال تجربة</button><button class="btn o" onclick="closeM()">إغلاق</button></div>`,'wide');}
+async function prnDirectPair(conn){const C=Object.assign(posPrnCfg(),{mode:'direct',conn,auto:true});if(conn=='serial'){const b=$('#pdw_baud');if(b)C.baud=+b.value;}localStorage.setItem('erp_posprn',JSON.stringify(C));window._posPrn=null;const m=$('#pdw_m');if(m)m.textContent='⏳ اختر الطابعة من نافذة المتصفح…';
+ const ok=await posPrnConnect(C,false);const m2=$('#pdw_m');if(ok){if(m2)m2.innerHTML='✅ تم الربط: <b>'+esc(window._posPrn.name)+'</b> — اطبع إيصال تجربة للتأكد';toast('✅ الطابعة معرّفة مباشرة');}else if(m2)m2.innerHTML='<span class="low">⚠️ '+esc(window._posPrnErr||'لم يكتمل الربط')+'</span>';}
+try{const _pfdFQ=posPrnFailDlg;posPrnFailDlg=function(why,conn){_pfdFQ.apply(this,arguments);try{const mb=$('#mbox');const bar=mb&&[...mb.querySelectorAll('.bar')].pop();if(bar&&!$('#pdw_go'))bar.insertAdjacentHTML('afterbegin','<button id="pdw_go" class="btn g" onclick="closeM();setTimeout(prnDirectWizard,80)">🔌 تعريف الطابعة مباشرة (بدون تعريف ويندوز)</button>');}catch(e){}};}catch(e){}
+try{const _pmmFQ=posMainMenuDlg;posMainMenuDlg=function(){_pmmFQ.apply(this,arguments);try{const g=$('#mbox div[style*="display:grid"]');if(g&&!$('#pdw_m1'))g.children[0].insertAdjacentHTML('afterend','<button id="pdw_m1" class="btn o" onclick="closeM();setTimeout(prnDirectWizard,80)">🔌 تعريف الطابعة مباشرة (بدون تعريف ويندوز)</button>');}catch(e){}};}catch(e){}
+try{const _pamFQ=posAppMenuDlg;posAppMenuDlg=function(){const r=_pamFQ.apply(this,arguments);setTimeout(()=>{try{const p=$('#pm_prn');if(p&&!$('#pdw_m2'))p.insertAdjacentHTML('afterend','<button id="pdw_m2" class="btn o" onclick="closeM();setTimeout(prnDirectWizard,80)">🔌 تعريف الطابعة مباشرة (بدون تعريف ويندوز)</button>');}catch(e){}},120);return r;};}catch(e){}
+try{const _ppsFQ=posPrintSettingsDlg;posPrintSettingsDlg=function(){_ppsFQ.apply(this,arguments);try{const bar=$('#mbox .bar');if(bar&&!$('#pdw_m3'))bar.insertAdjacentHTML('beforeend','<button id="pdw_m3" class="btn g s" onclick="closeM();setTimeout(prnDirectWizard,80)">🔌 تعريف مباشر</button>');}catch(e){}};}catch(e){}
 
 </script>
 </body>
