@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 12
+# RUNNER_VERSION: 13
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -9,7 +9,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 12
+$RunnerVer = 13
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -17,7 +17,7 @@ $env:PGOPTIONS = '-c client_min_messages=warning'
 $tlog = "$Root\logs\tunnel.log"
 $api = 'http://127.0.0.1:' + $cfg.apiPort
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$S = @{ lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date); lastLoop = (Get-Date); wakes = 0; lastWake = '' }
+$S = @{ netDownAt = [DateTime]::MinValue; lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date); lastLoop = (Get-Date); wakes = 0; lastWake = '' }
 
 $script:Recent = New-Object System.Collections.Generic.List[string]
 function Log($t) {
@@ -62,7 +62,7 @@ function TunUrl {
 function TunDead {
   if (-not (Test-Path $tlog)) { return $false }
   $t = (Get-Content $tlog -Tail 12 -ErrorAction SilentlyContinue) -join "`n"
-  return ($t -match 'Tunnel not found|Unauthorized|failed to request quick Tunnel|Too Many Requests|error="context canceled"|failed to dial to edge|no more connections active|Serve tunnel error|edge discovery')
+  return ($t -match 'Tunnel not found|Unauthorized|failed to request quick Tunnel|Too Many Requests|error="context canceled"')
 }
 function StartTunnel($why) {
   Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -301,7 +301,8 @@ function OnWake($gap) {
   $S.pgOk = PgOk; if (-not $S.pgOk) { Start-Service -Name 'sho3eb-pg' -ErrorAction SilentlyContinue; Start-Sleep 4; $S.pgOk = PgOk; if (-not $S.pgOk) { StartDb; $S.pgOk = PgOk } }
   StartApi; $S.apiOk = ApiOk $api 'api'
   $u = TunUrl; $ok = $false
-  if ($u -and (Get-Process cloudflared -ErrorAction SilentlyContinue)) { Start-Sleep 5; $ok = TunCheck $u }
+  if ($u -and (Get-Process cloudflared -ErrorAction SilentlyContinue)) { for ($w = 0; $w -lt 8 -and -not $ok; $w++) { Start-Sleep 15; $ok = TunCheck $u } }
+  $S.netDownAt = Get-Date
   if (-not $ok) { StartTunnel 'computer woke up from sleep' } else { $S.tunOk = $true; $S.url = $u }
   $S.tunFail = 0; $S.tunRestarts = 0; Heal 'services rebuilt after wake-up'
   $S.lastBeat = [DateTime]::MinValue
@@ -339,9 +340,11 @@ while ($true) {
         $since = ((Get-Date) - $S.lastTunRestart).TotalSeconds
         $wait = $(if ($S.tunRestarts -gt 8) { 600 } elseif ($S.tunRestarts -gt 4) { 240 } else { 90 })
         $missing = (('' + $S['tunErr']) -match 'NXDOMAIN')
-        if (((TunDead) -or $missing -or ($S.tunFail -ge 3 -and $age -gt 90)) -and $since -gt $wait) {
-          if (NetOk) { StartTunnel ($(if (TunDead) { 'tunnel expired on Cloudflare' } else { 'public link not answering' })); Heal 'tunnel replaced' }
-          else { $S.lastErr = 'no internet connection' }
+        $netNow = NetOk; if (-not $netNow) { $S.netDownAt = Get-Date }
+        $calm = ((Get-Date) - $S.netDownAt).TotalSeconds -gt 300
+        if (((TunDead) -or $missing -or ($S.tunFail -ge 6 -and $age -gt 90)) -and $since -gt $wait -and ($calm -or (TunDead))) {
+          if ($netNow) { StartTunnel ($(if (TunDead) { 'tunnel expired on Cloudflare' } else { 'public link not answering' })); Heal 'tunnel replaced' }
+          else { $S.lastErr = 'no internet connection - keeping the current link, cloudflared reconnects it by itself' }
         }
       }
       if ($S.tunOk -and ((Get-Date) - $S.lastTunRestart).TotalMinutes -gt 30) { $S.tunRestarts = 0 }
