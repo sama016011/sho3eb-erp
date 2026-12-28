@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 11
+# RUNNER_VERSION: 12
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -9,7 +9,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 11
+$RunnerVer = 12
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -62,19 +62,29 @@ function TunUrl {
 function TunDead {
   if (-not (Test-Path $tlog)) { return $false }
   $t = (Get-Content $tlog -Tail 12 -ErrorAction SilentlyContinue) -join "`n"
-  return ($t -match 'Tunnel not found|Unauthorized|failed to request quick Tunnel|Too Many Requests|error="context canceled"')
+  return ($t -match 'Tunnel not found|Unauthorized|failed to request quick Tunnel|Too Many Requests|error="context canceled"|failed to dial to edge|no more connections active|Serve tunnel error|edge discovery')
 }
 function StartTunnel($why) {
   Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 2
   if (Test-Path $tlog) { Move-Item $tlog "$tlog.old" -Force -ErrorAction SilentlyContinue }
-  Start-Process -FilePath "$Root\bin\cloudflared.exe" -ArgumentList @('tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', $api, '--logfile', ('"' + $tlog + '"')) -WindowStyle Hidden
+  $proto = $(if (($S.tunRestarts % 3) -eq 2) { 'quic' } else { 'http2' })
+  Start-Process -FilePath "$Root\bin\cloudflared.exe" -ArgumentList @('tunnel', '--no-autoupdate', '--protocol', $proto, '--edge-ip-version', 'auto', '--url', $api, '--logfile', ('"' + $tlog + '"')) -WindowStyle Hidden
   $S.tunStart = Get-Date; $S.lastTunRestart = Get-Date; $S.tunRestarts++; $S.url = ''; $S.tunFail = 0
   Log ('tunnel: (re)started - ' + $why)
   for ($i = 0; $i -lt 25; $i++) { Start-Sleep 3; $u = TunUrl; if ($u) { $S.url = $u; break } }
   if ($S.url) { Start-Sleep 12; $S.tunOk = TunCheck $S.url; Log ('tunnel: new link ' + $S.url + ' ok=' + $S.tunOk + ' ' + $S.dnsNote) }
 }
 # public-link check that survives a slow/negative-caching local DNS (new trycloudflare names often fail to resolve locally for minutes)
+# public existence of the link: Cloudflare's own DNS (DoH over HTTPS, works even when port 53 is blocked) answers at once for a live quick tunnel
+function TunPublic($u) {
+  if (-not $u) { return 'none' }
+  $h = ([uri]$u).Host
+  foreach ($q in @(('https://cloudflare-dns.com/dns-query?name=' + $h + '&type=A'), ('https://dns.google/resolve?name=' + $h + '&type=A'))) {
+    try { $j = Invoke-RestMethod -Uri $q -Headers @{ accept = 'application/dns-json' } -TimeoutSec 10 -ErrorAction Stop; if ($j.Status -eq 3) { return 'missing' }; if ($j.Answer) { return 'ok' } } catch {}
+  }
+  return 'unknown'
+}
 function TunRegistered { if (Test-Path $tlog) { return [bool](Select-String -Path $tlog -Pattern 'Registered tunnel connection' -Quiet) }; return $false }
 function TunCheck($u) {
   if (-not $u) { $S['tunErr'] = 'no public link in tunnel.log yet'; return $false }
@@ -94,7 +104,9 @@ function TunCheck($u) {
         if (('' + $code) -match '^[234][0-9][0-9]$') { $S['tunErr'] = ''; $S.dnsNote = 'local DNS slow - verified through public DNS'; return $true }
       }
     }
-    if (TunRegistered) { $S['tunErr'] = ''; $S.dnsNote = 'local DNS cannot resolve the new link yet - tunnel is registered with Cloudflare'; return $true }
+    $pub = TunPublic $u
+    if ($pub -eq 'missing' -and ((Get-Date) - $S.tunStart).TotalSeconds -gt 45) { $S['tunErr'] = 'the link does not exist on Cloudflare (NXDOMAIN) - tunnel is not connected'; $S.dnsNote = ''; return $false }
+    if ((TunRegistered) -and $pub -ne 'missing') { $S['tunErr'] = ''; $S.dnsNote = 'local DNS cannot resolve the new link yet - tunnel is registered with Cloudflare'; return $true }
   }
   return $false
 }
@@ -326,7 +338,8 @@ while ($true) {
         $age = ((Get-Date) - $S.tunStart).TotalSeconds
         $since = ((Get-Date) - $S.lastTunRestart).TotalSeconds
         $wait = $(if ($S.tunRestarts -gt 8) { 600 } elseif ($S.tunRestarts -gt 4) { 240 } else { 90 })
-        if (((TunDead) -or ($S.tunFail -ge 3 -and $age -gt 90)) -and $since -gt $wait) {
+        $missing = (('' + $S['tunErr']) -match 'NXDOMAIN')
+        if (((TunDead) -or $missing -or ($S.tunFail -ge 3 -and $age -gt 90)) -and ($since -gt $wait -or ($missing -and $since -gt 60))) {
           if (NetOk) { StartTunnel ($(if (TunDead) { 'tunnel expired on Cloudflare' } else { 'public link not answering' })); Heal 'tunnel replaced' }
           else { $S.lastErr = 'no internet connection' }
         }
