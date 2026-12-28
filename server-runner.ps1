@@ -1,4 +1,4 @@
-# RUNNER_VERSION: 13
+# RUNNER_VERSION: 14
 # ============================================================
 # Sho3eb ERP - server runner (keeps the local server healthy)
 # - PostgreSQL service, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -9,7 +9,7 @@
 # ============================================================
 $ErrorActionPreference = 'Continue'
 $Root = 'C:\Sho3ebServer'
-$RunnerVer = 13
+$RunnerVer = 14
 $cfg = Get-Content "$Root\config.json" -Raw | ConvertFrom-Json
 $env:PATH = "$Root\pgsql\bin;$env:PATH"
 $env:PGPASSWORD = $cfg.pgPass
@@ -17,7 +17,7 @@ $env:PGOPTIONS = '-c client_min_messages=warning'
 $tlog = "$Root\logs\tunnel.log"
 $api = 'http://127.0.0.1:' + $cfg.apiPort
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$S = @{ netDownAt = [DateTime]::MinValue; lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date); lastLoop = (Get-Date); wakes = 0; lastWake = '' }
+$S = @{ relayOk = $false; relayErr = ''; relayFail = 0; relayProc = $null; relayStart = [DateTime]::MinValue; netDownAt = [DateTime]::MinValue; lastBackup = ''; tunFail = 0; apiFail = 0; pgFail = 0; heals = 0; lastHeal = ''; lastErr = ''; tunStart = [DateTime]::MinValue; lastTunRestart = [DateTime]::MinValue; tunRestarts = 0; url = ''; tunOk = $false; apiOk = $false; pgOk = $false; lastBeat = [DateTime]::MinValue; lastUpdChk = [DateTime]::MinValue; lastCfgChk = [DateTime]::MinValue; lastGuardDl = [DateTime]::MinValue; dnsNote = ''; lastGuardChk = [DateTime]::MinValue; myCode = ''; started = (Get-Date); lastLoop = (Get-Date); wakes = 0; lastWake = '' }
 
 $script:Recent = New-Object System.Collections.Generic.List[string]
 function Log($t) {
@@ -109,6 +109,46 @@ function TunCheck($u) {
     if ((TunRegistered)) { $S['tunErr'] = ''; $S.dnsNote = $(if ($pub -eq 'missing') { 'new link registered - Cloudflare is still publishing its name (can take 10-20 minutes)' } else { 'local DNS cannot resolve the new link yet - tunnel is registered with Cloudflare' }); return $true }
   }
   return $false
+}
+# ---- permanent free link through the Oracle server: an outbound SSH reverse tunnel to S6, published by S6's Caddy at
+#      https://<S6 sslip domain>/relay/<code> (fixed address, no Cloudflare name publishing, survives internet drops)
+$RelayDir = "$Root\relay"; $RelayKey = "$RelayDir\id_ed25519"; $RelayCfgF = "$RelayDir\relay.json"
+function RelaySsh { $p = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'; if (Test-Path $p) { return $p }; return '' }
+function RelayKeyFix {
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  & icacls.exe $RelayKey /inheritance:r | Out-Null
+  & icacls.exe $RelayKey /grant:r ('*S-1-5-18:F') ('*S-1-5-32-544:F') ($me + ':F') | Out-Null
+}
+function RelayKeyEnsure {
+  if (-not (Test-Path $RelayDir)) { New-Item -ItemType Directory -Path $RelayDir -Force | Out-Null }
+  if (-not (Test-Path $RelayKey)) {
+    $kg = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'; if (-not (Test-Path $kg)) { $S.relayErr = 'Windows OpenSSH client is not installed'; return '' }
+    & $kg -q -t ed25519 -N '""' -C ('sho3eb-' + $cfg.code) -f $RelayKey 2>&1 | Out-Null
+    if (-not (Test-Path $RelayKey)) { $S.relayErr = 'could not create the relay key'; return '' }
+    RelayKeyFix; Log 'relay: key created'
+  }
+  if (Test-Path ($RelayKey + '.pub')) { return ((Get-Content ($RelayKey + '.pub') -Raw).Trim()) }
+  return ''
+}
+function RelayCfg { if (Test-Path $RelayCfgF) { try { return (Get-Content $RelayCfgF -Raw | ConvertFrom-Json) } catch {} }; return $null }
+function RelayStop { if ($S.relayProc) { try { Stop-Process -Id $S.relayProc.Id -Force -ErrorAction SilentlyContinue } catch {} }; $S.relayProc = $null; Get-CimInstance Win32_Process -Filter "name='ssh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*sho3ebrelay*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+function RelayStart($rc) {
+  $ssh = RelaySsh; if (-not $ssh) { $S.relayErr = 'Windows OpenSSH client is not installed'; return }
+  RelayStop; RelayKeyFix
+  $a = @('-N', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', ('UserKnownHostsFile=' + $RelayDir + '\known_hosts'), '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3', '-o', 'ExitOnForwardFailure=yes', '-o', 'ConnectTimeout=20', '-i', $RelayKey, '-R', ('127.0.0.1:' + $rc.port + ':127.0.0.1:' + $cfg.apiPort), ($rc.user + '@' + $rc.host))
+  $S.relayProc = Start-Process -FilePath $ssh -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardError "$RelayDir\ssh.err.log"
+  $S.relayStart = Get-Date; Log ('relay: ssh started to ' + $rc.host + ' (port ' + $rc.port + ')')
+}
+function RelayEnsure {
+  $rc = RelayCfg; if (-not $rc) { $S.relayOk = $false; return }
+  $alive = $false; if ($S.relayProc) { try { $alive = -not $S.relayProc.HasExited } catch {} }
+  if (-not $alive) { RelayStart $rc; Start-Sleep 6 }
+  if (ApiOk $rc.url 'relay') { if (-not $S.relayOk) { Log ('relay: live at ' + $rc.url) }; $S.relayOk = $true; $S.relayFail = 0; $S.relayErr = '' }
+  else {
+    $S.relayOk = $false; $S.relayFail++; $e = ''; try { $e = (Get-Content "$RelayDir\ssh.err.log" -Tail 3 -ErrorAction SilentlyContinue) -join ' ' } catch {}
+    $S.relayErr = ('' + $S['relayErr'] + ' ' + $e).Trim(); if ($S.relayErr.Length -gt 300) { $S.relayErr = $S.relayErr.Substring(0, 300) }
+    if ($S.relayFail -ge 3 -and ((Get-Date) - $S.relayStart).TotalSeconds -gt 60) { RelayStart $rc; $S.relayFail = 0 }
+  }
 }
 function Q($sql) { $o = & "$Root\pgsql\bin\psql.exe" -h 127.0.0.1 -p $cfg.pgPort -U postgres -d sho3eb -t -A -q -c $sql 2>&1; return ((($o | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()) }
 # the database must know which server it is (erp_srv_cfg) - a wrong code makes every login answer "MOVED"
@@ -235,6 +275,9 @@ function RunCmd($c) {
     switch ($c.cmd) {
       'repair' { StartDb; StartApi; StartTunnel 'manual repair'; $S.pgOk = PgOk; $S.apiOk = ApiOk $api 'api'; Heal 'manual repair'; $res = Status }
       'restart_tunnel' { StartTunnel 'manual'; $res = Status }
+      'relay_key' { $res = @{ pub = (RelayKeyEnsure); err = $S.relayErr } }
+      'relay_on' { $pub = RelayKeyEnsure; $o = @{ host = ('' + $c.args.host); user = ('' + $c.args.user); port = [int]$c.args.port; url = ('' + $c.args.url) }; if ($o.host -notmatch '^[0-9a-zA-Z.-]+$' -or $o.user -notmatch '^[a-z0-9_-]+$' -or $o.port -lt 1024 -or $o.url -notmatch '^https://') { throw 'bad relay settings' }; ($o | ConvertTo-Json -Compress) | Set-Content -Path $RelayCfgF -Encoding ASCII; $S.relayFail = 0; RelayStart (RelayCfg); Start-Sleep 8; RelayEnsure; $res = @{ relay_ok = $S.relayOk; relay_err = $S.relayErr; url = $o.url } }
+      'relay_off' { RelayStop; Remove-Item $RelayCfgF -Force -ErrorAction SilentlyContinue; $S.relayOk = $false; $res = 'relay stopped' }
       'restart_api' { StartApi; $S.apiOk = ApiOk $api 'api'; $res = Status }
       'restart_db' { StartDb; StartApi; $S.pgOk = PgOk; $S.apiOk = ApiOk $api 'api'; $res = Status }
       'backup' { $res = Backup }
@@ -270,9 +313,9 @@ function Beat {
     disk_total_gb = [math]::Round($disk.Size / 1GB, 1); disk_free_gb = [math]::Round($disk.FreeSpace / 1GB, 1)
     db_mb = [math]::Round($dbn / 1MB, 1); boot = $os.LastBootUpTime.ToString('s'); api = $S.apiOk; api_port = $cfg.apiPort
     pg_ok = $S.pgOk; api_ok = $S.apiOk; tunnel_ok = $S.tunOk; runner = $RunnerVer; guard = $(if (Test-Path "$Root\guard.ps1") { $gh = Get-Content "$Root\guard.ps1" -TotalCount 1; if ($gh -match 'GUARD_VERSION:\s*(\d+)') { [int]$Matches[1] } else { 0 } } else { 0 }); heals = $S.heals; last_heal = $S.lastHeal; last_err = $(if ($S.lastErr) { $S.lastErr } elseif (-not $S.apiOk) { 'api: ' + $S['apiErr'] } elseif (-not $S.tunOk) { 'link: ' + $S['tunErr'] } else { '' })
-    tunnel_restarts = $S.tunRestarts; wakes = $S.wakes; last_wake = $S.lastWake; dns_note = $S.dnsNote; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
+    relay_ok = $S.relayOk; relay_err = $S.relayErr; relay_url = $(if ($rc0 = RelayCfg) { $rc0.url } else { '' }); relay_pub = $(if (Test-Path ($RelayKey + '.pub')) { (Get-Content ($RelayKey + '.pub') -Raw).Trim() } else { '' }); tunnel_restarts = $S.tunRestarts; wakes = $S.wakes; last_wake = $S.lastWake; dns_note = $S.dnsNote; my_code = $S.myCode; runner_started = $S.started.ToString('s'); last_backup = $(if ($lb) { $lb.LastWriteTime.ToString('s') } else { '' })
   }
-  $u = $(if ($S.tunOk) { $S.url } else { '' })
+  $u = $(if ($S.relayOk -and ($rc1 = RelayCfg)) { $rc1.url } elseif ($S.tunOk) { $S.url } else { '' })
   Set-Content -Path "$Root\current-url.txt" -Value $u
   MainRpc 'erp_server_beat' @{ _code = $cfg.code; _secret = $cfg.secret; _url = $u; _specs = $specs } | Out-Null
   $S.lastBeat = Get-Date
@@ -349,6 +392,8 @@ while ($true) {
       }
       if ($S.tunOk -and ((Get-Date) - $S.lastTunRestart).TotalMinutes -gt 30) { $S.tunRestarts = 0 }
     }
+    # 3a) permanent relay link through the Oracle server (when configured)
+    try { RelayEnsure } catch { $S.relayErr = ('' + $_); Log ('relay error: ' + $_) }
     # 3b) configuration integrity (at start and every hour)
     if ($S.pgOk -and ((Get-Date) - $S.lastCfgChk).TotalMinutes -ge 60) { $S.lastCfgChk = Get-Date; try { FixConfig | Out-Null } catch { Log ('config check error: ' + $_) } }
     # 4) heartbeat + remote commands (every minute)

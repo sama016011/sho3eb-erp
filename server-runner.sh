@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 8
+# RUNNER_VERSION: 9
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -12,7 +12,7 @@
 #   the Cloudflare quick tunnel stays as an automatic fallback
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=8
+RUNNER_VER=9
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -151,6 +151,8 @@ run_cmd() { # $1 = command json
     keepalive_on) KA_ON=true; res='"keep-alive on"' ;;
     keepalive_off) KA_ON=false; res='"keep-alive off"' ;;
     stable_url) stable_check; res=$(stable_json) ;;
+    relay_add) res=$(relay_add "$1") || ok=false ;;
+    relay_del) res=$(relay_del "$1") || ok=false ;;
     reboot) res='"rebooting in 1 minute"' ;;
     *) ok=false; res='"unknown command"' ;;
   esac
@@ -188,7 +190,7 @@ stable_check() {
   stable_ports
   if [ "$dom" != "$ST_DOM" ] || ! systemctl is-active --quiet sho3eb-caddy; then
     ST_DOM="$dom"; mkdir -p /etc/caddy /var/lib/caddy; chown caddy: /var/lib/caddy 2>/dev/null
-    printf '{\n  email admin@%s\n}\n%s {\n  encode gzip\n  reverse_proxy 127.0.0.1:%s\n}\n' "$dom" "$dom" "${APIPORT:-3000}" > /etc/caddy/Sho3eb.caddyfile
+    relay_dir; caddy_tpl "$dom" > /etc/caddy/Sho3eb.caddyfile
     systemctl disable --now caddy >/dev/null 2>&1
     cat > /etc/systemd/system/sho3eb-caddy.service <<UNIT
 [Unit]
@@ -213,6 +215,49 @@ UNIT
   if [ "$h" -ge 200 ] 2>/dev/null && [ "$h" -lt 500 ]; then [ "$ST_OK" = true ] || log "stable: https://$dom is live"; ST_OK=true; ST_ERR=''; return 0; fi
   ST_OK=false; ST_ERR="https://$dom not ready (HTTP $h) - open TCP 80 and 443 (ingress 0.0.0.0/0) in the Oracle VCN security list"
   return 1
+}
+# ---- relay for other (local) servers: SSH reverse tunnel into this server, published by Caddy at https://<domain>/relay/<code>
+#      Safe by design: the new Caddy config is validated first, applied with a graceful reload, and rolled back at once if this
+#      server's own link stops answering. sshd itself is not changed (only a restricted, forwarding-only user is added).
+RELAY_ERR=''
+relay_dir() { mkdir -p /etc/caddy/relay.d; [ -f /etc/caddy/relay.d/_keep.caddy ] || echo '# relay routes (managed by Sho3eb)' > /etc/caddy/relay.d/_keep.caddy; chmod 755 /etc/caddy/relay.d; chmod 644 /etc/caddy/relay.d/*.caddy 2>/dev/null; true; }
+caddy_tpl() { printf '{\n  email admin@%s\n}\n%s {\n  encode gzip\n  import /etc/caddy/relay.d/*.caddy\n  handle {\n    reverse_proxy 127.0.0.1:%s\n  }\n}\n' "$1" "$1" "${APIPORT:-3000}"; }
+own_link_ok() { local h; h=$(curl -s -o /dev/null -w '%{http_code}' -m 20 --resolve "$1:443:127.0.0.1" -H 'Accept: application/openapi+json' "https://$1/" 2>/dev/null); h=${h:-000}; [ "$h" -ge 200 ] 2>/dev/null && [ "$h" -lt 500 ]; }
+caddy_reload() { env XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy "$(caddy_bin)" reload --config /etc/caddy/Sho3eb.caddyfile --adapter caddyfile >/dev/null 2>&1 || systemctl restart sho3eb-caddy; }
+relay_caddy_apply() {
+  local cf=/etc/caddy/Sho3eb.caddyfile dom="$ST_DOM" new
+  [ -f "$cf" ] || { RELAY_ERR='this server has no permanent link yet'; return 1; }
+  [ -z "$dom" ] && dom=$(grep -m1 -oE '^[0-9a-z.-]+\.sslip\.io' "$cf")
+  [ -n "$dom" ] || { RELAY_ERR='permanent link domain unknown'; return 1; }
+  relay_dir; new=$(mktemp /tmp/sho3eb-caddy.XXXXXX); caddy_tpl "$dom" > "$new"; chmod 644 "$new"
+  if ! runuser -u caddy -- env XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy "$(caddy_bin)" validate --config "$new" --adapter caddyfile >/dev/null 2>&1; then rm -f "$new"; RELAY_ERR='new caddy config did not validate - nothing changed'; return 1; fi
+  if cmp -s "$new" "$cf"; then rm -f "$new"; caddy_reload; sleep 3; own_link_ok "$dom" && return 0; RELAY_ERR='own link check failed after reload'; return 1; fi
+  cp "$cf" "$cf.bak-relay"; install -m 644 "$new" "$cf"; rm -f "$new"; caddy_reload; sleep 4
+  if own_link_ok "$dom"; then log "relay: caddy routes applied"; return 0; fi
+  cp "$cf.bak-relay" "$cf"; caddy_reload; sleep 3; RELAY_ERR='own link stopped answering with the new config - rolled back'; log "relay: $RELAY_ERR"; return 1
+}
+relay_add() { # args: code, port, pub
+  local code port pub kt kb ak=/var/lib/sho3ebrelay/.ssh/authorized_keys ip
+  code=$(echo "$1" | jq -r '.args.code // empty'); port=$(echo "$1" | jq -r '.args.port // empty'); pub=$(echo "$1" | jq -r '.args.pub // empty')
+  echo "$code" | grep -qE '^S[0-9]+$' || { echo '"bad code"'; return 1; }
+  echo "$port" | grep -qE '^174[0-9]{2}$' || { echo '"bad port"'; return 1; }
+  kt=$(echo "$pub" | awk '{print $1}'); kb=$(echo "$pub" | awk '{print $2}')
+  [ "$kt" = ssh-ed25519 ] && echo "$kb" | grep -qE '^[A-Za-z0-9+/=]{40,}$' || { echo '"bad public key"'; return 1; }
+  id sho3ebrelay >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/sho3ebrelay --shell /usr/sbin/nologin sho3ebrelay || { echo '"could not create relay user"'; return 1; }
+  mkdir -p /var/lib/sho3ebrelay/.ssh; touch "$ak"
+  { grep -v " sho3eb-$code\$" "$ak" 2>/dev/null; echo "restrict,port-forwarding,permitlisten=\"127.0.0.1:$port\" $kt $kb sho3eb-$code"; } > "$ak.tmp" && mv "$ak.tmp" "$ak"
+  chown -R sho3ebrelay: /var/lib/sho3ebrelay/.ssh; chmod 700 /var/lib/sho3ebrelay/.ssh; chmod 600 "$ak"
+  relay_dir; printf 'handle_path /relay/%s/* {\n  reverse_proxy 127.0.0.1:%s\n}\n' "$code" "$port" > "/etc/caddy/relay.d/$code.caddy"; chmod 644 "/etc/caddy/relay.d/$code.caddy"
+  RELAY_ERR=''
+  if ! relay_caddy_apply; then rm -f "/etc/caddy/relay.d/$code.caddy"; jq -nc --arg e "$RELAY_ERR" '{ok:false,err:$e}'; return 1; fi
+  ip=$(echo "$ST_DOM" | sed -E 's/\.sslip\.io$//; s/-/./g')
+  log "relay: $code added (127.0.0.1:$port)"
+  jq -nc --arg url "https://$ST_DOM/relay/$code" --arg host "${ip:-$ST_DOM}" --argjson port "$port" '{ok:true,url:$url,host:$host,user:"sho3ebrelay",port:$port}'
+}
+relay_del() {
+  local code ak=/var/lib/sho3ebrelay/.ssh/authorized_keys; code=$(echo "$1" | jq -r '.args.code // empty'); echo "$code" | grep -qE '^S[0-9]+$' || { echo '"bad code"'; return 1; }
+  [ -f "$ak" ] && { grep -v " sho3eb-$code\$" "$ak" > "$ak.tmp"; mv "$ak.tmp" "$ak"; chown sho3ebrelay: "$ak" 2>/dev/null; chmod 600 "$ak"; }
+  rm -f "/etc/caddy/relay.d/$code.caddy"; relay_caddy_apply >/dev/null 2>&1; log "relay: $code removed"; echo '"relay removed"'
 }
 stable_json() { jq -nc --argjson ok "$ST_OK" --arg d "$ST_DOM" --arg e "$ST_ERR" '{stable_ok:$ok,stable_url:(if $d=="" then "" else "https://"+$d end),stable_err:$e}'; }
 
