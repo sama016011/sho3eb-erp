@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.28-FT';
+const BUILD='2026.12.28-FU';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -5007,15 +5007,16 @@ function docSend(via){const inv=window._docInv||{};const party=(window._docParti
 // ============================ إرسال نموذج الطباعة PDF (واتساب / بريد) ============================
 function loadJs(u){return new Promise((ok,no)=>{const ex=document.querySelector(`script[data-src="${u}"]`);if(ex){if(ex.dataset.ok)return ok();ex.addEventListener('load',()=>ok());ex.addEventListener('error',()=>no(new Error('تعذّر تحميل المكتبة')));return;}const s=document.createElement('script');s.src=u;s.dataset.src=u;s.onload=()=>{s.dataset.ok=1;ok();};s.onerror=()=>no(new Error('تعذّر تحميل مكتبة PDF — تحقق من الاتصال بالإنترنت'));document.head.appendChild(s);});}
 async function htmlToPdf(html){await loadJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
- const thermal=/size:80mm/.test(html);const W=thermal?302:794;
+ const thermal=/size:80mm/.test(html);let W=thermal?302:794;let land=!thermal&&/pdf-landscape|size:\s*A4\s+landscape/.test(html);if(land)W=1123;
  const f=document.createElement('iframe');f.style.cssText=`position:fixed;left:-20000px;top:0;width:${W}px;height:1200px;border:0;background:#fff`;document.body.appendChild(f);
  try{const d=f.contentDocument;d.open();d.write(html.replace(/position:fixed/g,'position:absolute'));d.close();await new Promise(r=>setTimeout(r,250));
   try{await Promise.all([...d.images].map(im=>im.complete?0:new Promise(r=>{im.onload=im.onerror=r;})));}catch(e){}
   d.body.style.width=W+'px';d.body.style.padding=thermal?'6px':'28px';d.body.style.background='#fff';
+  if(!thermal){await new Promise(r=>setTimeout(r,30));const sw=Math.max(d.body.scrollWidth,d.documentElement.scrollWidth);if(sw>W+8){W=Math.min(sw+60,2600);f.style.width=W+'px';d.body.style.width=W+'px';if(W>900)land=true;}}
   const cv=await window.html2canvas(d.body,{scale:2,backgroundColor:'#fff',useCORS:true,width:W,windowWidth:W});
   const {jsPDF}=window.jspdf;
   if(thermal){const pw=80,ph=cv.height*pw/cv.width;const pdf=new jsPDF({unit:'mm',format:[pw,Math.max(ph,40)]});pdf.addImage(cv.toDataURL('image/jpeg',.92),'JPEG',0,0,pw,ph);return pdf.output('blob');}
-  const pdf=new jsPDF({unit:'mm',format:'a4'});const pw=210,ph=297;const pagePx=Math.floor(cv.width*ph/pw);let y=0,first=true;
+  const pdf=new jsPDF({unit:'mm',format:'a4',orientation:land?'l':'p'});const pw=land?297:210,ph=land?210:297;const pagePx=Math.floor(cv.width*ph/pw);let y=0,first=true;
   const ctx0=cv.getContext('2d');const blank=yy=>{try{const d=ctx0.getImageData(0,yy,cv.width,1).data;const r0=d[0],g0=d[1],b0=d[2];for(let i=0;i<d.length;i+=16){if(Math.abs(d[i]-r0)+Math.abs(d[i+1]-g0)+Math.abs(d[i+2]-b0)>40)return false;}return true;}catch(e){return true;}};
   while(y<cv.height){let h=Math.min(pagePx,cv.height-y);if(y+h<cv.height){for(let k=0;k<Math.min(260,h-100);k+=2){if(blank(y+h-k)){h=h-k;break;}}}const c2=document.createElement('canvas');c2.width=cv.width;c2.height=h;const g=c2.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c2.width,h);g.drawImage(cv,0,y,cv.width,h,0,0,cv.width,h);
    if(!first)pdf.addPage();pdf.addImage(c2.toDataURL('image/jpeg',.92),'JPEG',0,0,pw,h*pw/cv.width);first=false;y+=h;}
@@ -20399,6 +20400,33 @@ try{const _pdsFT=prnDialogSeen;prnDialogSeen=function(ms){_pdsFT.apply(this,argu
 try{const _spwFT=silentPrintWizard;silentPrintWizard=function(){const r=_spwFT.apply(this,arguments);setTimeout(()=>{try{const mb=$('#mbox');if(!mb||$('#pst_w'))return;const h=mb.querySelector('h3');if(h)h.insertAdjacentHTML('afterend',`<div class="card" style="border-inline-start:4px solid #2563eb"><b>⭐ الأسهل: تجهيز هذا الجهاز مرة واحدة</b><p style="font-size:13px;margin:4px 0">يطبع البرنامج الرئيسي وبرنامج الكاشير بدون نافذة من نوافذهما المعتادة على الطابعة الحرارية.</p><button id="pst_w" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة</button></div>`);}catch(e){}},80);return r;};}catch(e){}
 try{const _pmmFT=posMainMenuDlg;posMainMenuDlg=function(){_pmmFT.apply(this,arguments);try{const g=$('#mbox div[style*="display:grid"]');if(g&&!$('#pst_m'))g.insertAdjacentHTML('afterbegin','<button id="pst_m" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة (مرة واحدة)</button>');}catch(e){}};}catch(e){}
 try{const _pamFT=posAppMenuDlg;posAppMenuDlg=function(){const r=_pamFT.apply(this,arguments);setTimeout(()=>{try{const p=$('#pm_prn');if(p&&!$('#pst_a'))p.insertAdjacentHTML('beforebegin','<button id="pst_a" class="btn g" onclick="closeM();prnSetupBat()">⚙️ تجهيز الجهاز للطباعة الصامتة (مرة واحدة)</button>');}catch(e){}},140);return r;};}catch(e){}
+
+
+/* ===== FU-1: branch sales summary — print / PDF laid out for paper: A4 landscape, two clear tables (shifts & sales, then payment
+   methods & drawer) so every column is visible; PDF export no longer cuts wide tables (generic fix in htmlToPdf) ===== */
+bsPrint=function(){const D=window._bsD;if(!D)return;const M=bsMatrix(D);const C=bsCols(D);const T=bsSum(D,D.rows);const ix=k=>C.findIndex(c=>c[0]==k);
+ const fmt=(k,v)=>{const c=C[ix(k)];if(v===''||v==null)return '';return c&&c[2]==1?m(v):esc(String(v));};
+ const tbl=(title,keys)=>`<h3 style="margin:12px 0 6px;font-size:13px">${title}</h3><table class="bs"><tr>${keys.map(k=>`<th>${esc(C[ix(k)][1])}</th>`).join('')}</tr>${M.rows.map(r=>{const tot=/^(إجمالي الفرع|الإجمالي العام)$/.test(r[0]);return `<tr class="${tot?'tot':''}">${keys.map(k=>{const v=r[ix(k)];const neg=C[ix(k)][2]==1&&typeof v=='number'&&v<0;return `<td class="${C[ix(k)][2]?'n':''}${neg?' neg':''}">${fmt(k,v)}</td>`;}).join('')}</tr>`;}).join('')||`<tr><td colspan="${keys.length}">لا توجد يوميات</td></tr>`}</table>`;
+ const kp=(l,v)=>`<div class="k"><span>${l}</span><b>${v}</b></div>`;
+ const body=`<style>@page{size:A4 landscape;margin:10mm}.pdf-landscape{}table.bs{width:100%;border-collapse:collapse;font-size:10px;margin-bottom:6px}table.bs th{background:#1e293b;color:#fff;padding:5px 4px;font-weight:700;white-space:nowrap}table.bs td{border:1px solid #cbd5e1;padding:4px;white-space:nowrap}table.bs td.n{text-align:left;direction:ltr}table.bs tr.tot td{background:#e2e8f0;font-weight:800}table.bs td.neg{color:#dc2626}.ks{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}.ks .k{border:1px solid #cbd5e1;border-radius:6px;padding:4px 10px;font-size:11px;display:flex;gap:6px}.ks .k b{font-size:12px}</style><div class="pdf-landscape">
+  <div class="ks">${kp('التاريخ',dstr(D.d))}${kp('الفرع',esc(D.br?branchName(D.br):'كل الفروع'))}${kp('عدد اليوميات',D.rows.length)}${kp('الفواتير',T.n||0)}${kp('المبيعات',m(T.sales||0))}${kp('المرتجعات',m(T.ret||0))}${kp('الصافي',m(T.net||0))}${D.PM.map(k=>kp(esc(BS_PM[k]||k),m(T['pm_'+k]||0))).join('')}${kp('الفرق',m(T.diff||0))}</div>
+  ${tbl('① اليوميات والمبيعات',['no','branch','cashier','sup','open','close','st','n','sales','rn','ret','net'])}
+  ${tbl('② طرق الدفع والدرج',['no','branch',...D.PM.map(k=>'pm_'+k),'disc','tax','float','exp','counted','diff'])}</div>`;
+ return printDoc(bsTitle(D),body,{type:'REPORT',landscape:true});};
+
+/* ===== FU-2: sales promoter — shown only on the cashier screen, as a button next to «🧾 فواتير اليومية» (no longer a floating badge
+   covering the buttons, and it no longer stays on other pages) ===== */
+promoBadge=function(){const P=window._posPromo;const fl=$('#pm_badge');if(fl&&fl.parentNode===document.body)fl.remove();const on=(window._promoCfg||{}).on&&ST.page=='pos';let b=$('#pm_badge');if(!on){if(b)b.remove();return;}
+ const anchor=[...document.querySelectorAll('#top button')].find(x=>/posDayInv\(\)/.test(x.getAttribute('onclick')||''));if(!anchor)return;
+ if(!b){b=document.createElement('button');b.id='pm_badge';b.type='button';b.className='btn o';b.title='منشط المبيعات المسؤول عن الفاتورة (اضغط للتغيير)';b.style.cssText='background:#7c3aed;color:#fff;border-color:#7c3aed;white-space:nowrap';b.onclick=()=>promoPick(()=>{promoBadge();});anchor.insertAdjacentElement('afterend',b);anchor.insertAdjacentText('afterend',' ');}
+ b.textContent='🙋 '+(P&&P.name?P.name:'المنشط');};
+try{const _goFU=go;go=function(){const r=_goFU.apply(this,arguments);try{const b=$('#pm_badge');if(b&&b.parentNode===document.body)b.remove();}catch(e){}return r;};}catch(e){}
+
+/* ===== FU-3: internal service items (real-estate charges, workshop labour) never appear on the cashier screen or as a cashier
+   category; the workshop labour item gets its own category instead of «خدمات عقارية» ===== */
+function posVisibleProd(p){return !(p&&(p.reSvc||(p.kind=='service'&&/^RE-/.test(p.code||''))));}
+try{const _rpFU=renderPos;renderPos=function(){try{const L=window._pprods;if(L&&L!==window._pprodsF&&L.some(p=>!posVisibleProd(p))){window._pprods=L.filter(posVisibleProd);window._pprodsF=window._pprods;}}catch(e){}return _rpFU.apply(this,arguments);};}catch(e){}
+try{const s=reServiceProd.toString();if(s.includes("category:'خدمات عقارية'"))reServiceProd=(0,eval)('('+s.replace("category:'خدمات عقارية'","category:code=='LABOR'?'خدمات الصيانة':'خدمات عقارية'")+')');}catch(e){}
 
 </script>
 </body>
