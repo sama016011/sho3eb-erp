@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.28-FU';
+const BUILD='2026.12.28-FW';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -20427,6 +20427,64 @@ try{const _goFU=go;go=function(){const r=_goFU.apply(this,arguments);try{const b
 function posVisibleProd(p){return !(p&&(p.reSvc||(p.kind=='service'&&/^RE-/.test(p.code||''))));}
 try{const _rpFU=renderPos;renderPos=function(){try{const L=window._pprods;if(L&&L!==window._pprodsF&&L.some(p=>!posVisibleProd(p))){window._pprods=L.filter(posVisibleProd);window._pprodsF=window._pprods;}}catch(e){}return _rpFU.apply(this,arguments);};}catch(e){}
 try{const s=reServiceProd.toString();if(s.includes("category:'خدمات عقارية'"))reServiceProd=(0,eval)('('+s.replace("category:'خدمات عقارية'","category:code=='LABOR'?'خدمات الصيانة':'خدمات عقارية'")+')');}catch(e){}
+
+
+/* ===== FV-1: super panel — «🩺 تشخيص الاتصال وإصلاحه» for a local server. Checks, in order: the computer's heartbeat, database & API,
+   runner/guard, the public link on Cloudflare (DNS over HTTPS) and reachability from this device; gives ONE clear verdict and the
+   right action, and keeps checking until the server answers. A new quick-tunnel link can take 10-20 minutes before Cloudflare
+   publishes its name — pressing «إصلاح» again during that time only creates another link and restarts the wait, so it now warns ===== */
+async function svDohState(url){if(!url)return 'none';let h='';try{h=new URL(url).host;}catch(e){return 'none';}for(const u of ['https://cloudflare-dns.com/dns-query?name='+h+'&type=A','https://dns.google/resolve?name='+h+'&type=A']){try{const j=await (await fetch(u,{headers:{accept:'application/dns-json'},cache:'no-store'})).json();if(j.Status==3)return 'missing';if(j.Answer&&j.Answer.length)return 'ok';}catch(e){}}return 'unknown';}
+function svTunAge(s){const L=String(((s.guard||{}).last_runner_log)||'')+'\n'+String((s.specs||{}).last_heal||'');let t=null;L.split('\n').forEach(l=>{const m=l.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}).*tunnel: (\(re\)started|new link)/);if(m&&(!t||/started/.test(l)||m[1]>t))t=m[1];});const ls=String((s.specs||{}).last_tunnel||(s.specs||{}).tun_start||'');if(!t&&/^\d{4}-/.test(ls))t=ls.slice(0,19);if(!t)return null;const d=new Date(t);return isNaN(d)?null:Math.round((Date.now()-d.getTime())/1000);}
+async function svDiagRun(code){await scLoadServers(true);const s=svByCode(code);if(!s)return {err:'السيرفر غير موجود'};const sp=s.specs||{};const R={s,steps:[]};const add=(ok,t,d)=>R.steps.push({ok,t,d});
+ const seen=s.last_seen?Math.round((Date.now()-new Date(s.last_seen).getTime())/1000):null;R.beat=seen;add(seen!=null&&seen<180,'💓 الجهاز يرسل نبضه للسيرفر الرئيسي',seen==null?'لم يُرسل نبضًا بعد':seen<180?'منذ '+seen+' ث':'آخر نبض منذ '+Math.round(seen/60)+' دقيقة');
+ if(s.kind=='supabase'){R.verdict='ok';return R;}
+ add(sp.pg_ok!==false,'🗄️ قاعدة البيانات',sp.pg_ok===false?'متوقفة':'تعمل');add(sp.api_ok!==false,'🔌 واجهة البيانات (API)',sp.api_ok===false?'متوقفة':'تعمل');
+ add(!!s.guard_alive||!!sp.runner,'🛡️ برنامج المراقبة على الجهاز','الإصدار '+(sp.runner||(s.guard||{}).runner_ver||'?')+(s.guard_alive?' • الحارس يعمل':''));
+ const doh=await svDohState(s.url);R.doh=doh;const age=svTunAge(s);R.age=age;add(doh=='ok','🌐 الرابط العام منشور لدى Cloudflare',doh=='ok'?'منشور':doh=='missing'?'لم يُنشر بعد'+(age!=null?' (أُنشئ منذ '+Math.round(age/60)+' دقيقة)':''):'تعذّر التحقق');
+ let reach=false,rerr='';try{const r=await srvRpc(svConn(s),'erp_srv_info',{_secret:s.secret});reach=!!(r&&r.code);}catch(e){rerr=e.message;}R.reach=reach;add(reach,'📡 الوصول من هذا الجهاز',reach?'يعمل':'لا يصل');
+ if(reach)R.verdict='ok';else if(seen==null||seen>=180)R.verdict='offline';else if(sp.pg_ok===false||sp.api_ok===false)R.verdict='service';else if(doh=='missing'&&(age==null||age<1500))R.verdict='publishing';else if(doh=='missing')R.verdict='tunnel';else if(doh=='ok')R.verdict='localdns';else R.verdict='tunnel';return R;}
+const SV_VERD={ok:['✅','السيرفر يعمل ويصل إليه هذا الجهاز.','#16a34a'],
+ offline:['📴','جهاز السيرفر لا يتصل بالإنترنت أو مطفأ / نائم. لا يمكن إصلاحه عن بُعد: تأكد أن الجهاز يعمل ومتصل بالإنترنت، وسيعود تلقائيًا خلال دقيقة من اتصاله.','#dc2626'],
+ service:['🛠️','الجهاز متصل لكن قاعدة البيانات أو واجهة البيانات متوقفة — اضغط «إعادة تشغيل الخدمات».','#d97706'],
+ publishing:['⏳','الجهاز متصل والرابط الجديد مسجّل، لكن Cloudflare لم تنشر اسمه بعد (يستغرق عادةً 10–20 دقيقة). <b>لا تضغط «إصلاح» أو «رابط جديد»</b> — كل ضغطة تنشئ رابطًا آخر وتبدأ الانتظار من جديد. هذه النافذة تفحص تلقائيًا وتخبرك عند عودته.','#2563eb'],
+ tunnel:['🔁','الرابط العام لم يُنشر منذ وقت طويل — اضغط «رابط جديد».','#d97706'],
+ localdns:['🧭','السيرفر يعمل ومنشور، لكن هذا الجهاز (أو الراوتر) يحتفظ بنتيجة قديمة للرابط. يعمل عادةً خلال دقائق؛ للتسريع: أعد تشغيل المتصفح أو افتح البرنامج من شبكة أخرى. بقية الأجهزة تعمل طبيعيًا.','#2563eb']};
+async function svConnDiag(code){clearInterval(window._svdT);window._svdCode=code;openM(`<h3 style="margin-top:0">🩺 تشخيص اتصال السيرفر ${esc(code)}</h3><div id="svd_body" class="muted">⏳ جارٍ الفحص…</div>`,'wide');await svDiagPaint(code);window._svdT=setInterval(()=>{if(!$('#svd_body')||window._svdCode!=code){clearInterval(window._svdT);return;}svDiagPaint(code);},30000);}
+async function svDiagPaint(code){const b=$('#svd_body');if(!b)return;let R;try{R=await svDiagRun(code);}catch(e){b.innerHTML='<span class="low">'+esc(e.message)+'</span>';return;}if(R.err){b.textContent=R.err;return;}const V=SV_VERD[R.verdict]||SV_VERD.tunnel;const b2=$('#svd_body');if(!b2)return;
+ b2.innerHTML=`<div class="card" style="border-inline-start:5px solid ${V[2]};font-size:14px"><span style="font-size:22px">${V[0]}</span> ${V[1]}</div>
+  <table style="font-size:13px">${R.steps.map(x=>`<tr><td style="width:28px">${x.ok?'✅':'❌'}</td><td>${x.t}</td><td class="muted">${esc(x.d||'')}</td></tr>`).join('')}</table>
+  <div class="muted" style="font-size:12px;margin:6px 0">الرابط الحالي: <span dir="ltr">${esc(R.s.url||'—')}</span> • آخر فحص ${new Date().toLocaleTimeString(LOC())} — يُعاد الفحص كل 30 ثانية</div>
+  <div class="bar" style="flex-wrap:wrap">${R.verdict=='service'?`<button class="btn g" onclick="svDiagCmd('${code}','repair')">🛠️ إعادة تشغيل الخدمات</button>`:''}${R.verdict=='tunnel'?`<button class="btn g" onclick="svDiagCmd('${code}','restart_tunnel')">🔁 رابط جديد</button>`:''}
+  <button class="btn o" onclick="svDiagPaint('${code}')">🔄 فحص الآن</button>${R.s.kind!='supabase'?`<button class="btn o" onclick="svDiagCmd('${code}','update_runner')">⬆️ تحديث برنامج المراقبة</button>`:''}<button class="btn o" onclick="clearInterval(window._svdT);closeM()">إغلاق</button></div>`;
+ if(R.verdict=='ok'&&window._svdWasBad){window._svdWasBad=0;toast('✅ السيرفر '+code+' عاد للعمل');try{await scLoadAll();}catch(e){}}if(R.verdict!='ok')window._svdWasBad=1;}
+async function svDiagCmd(code,cmd){try{const r=await rpc('erp_server_cmd_add',{_token:ST.token,_code:code,_cmd:cmd,_args:{}});toast('📨 أُرسل الأمر — ينفّذه الجهاز خلال دقيقة');setTimeout(()=>svDiagPaint(code),45000);}catch(e){toast('❌ '+e.message);}}
+// warn before replacing a link that Cloudflare is still publishing
+try{const _rpcFV=rpc;rpc=async function(fn,args){if(fn=='erp_server_cmd_add'&&args&&/^(repair|restart_tunnel)$/.test(args._cmd)&&!window._svForce){try{const s=svByCode(args._code);const age=s?svTunAge(s):null;if(s&&s.kind!='supabase'&&age!=null&&age<1500){const doh=await svDohState(s.url);if(doh=='missing'&&!confirm('⏳ الرابط الحالي أُنشئ منذ '+Math.round(age/60)+' دقيقة وما زالت Cloudflare تنشر اسمه (يستغرق عادةً 10–20 دقيقة).\n\n«'+(args._cmd=='repair'?'الإصلاح':'رابط جديد')+'» سينشئ رابطًا آخر ويبدأ الانتظار من جديد.\n\nهل تريد المتابعة رغم ذلك؟'))throw new Error('أُلغي — انتظر نشر الرابط الحالي');}}catch(e){if(/أُلغي/.test(e.message))throw e;}}return _rpcFV.apply(this,arguments);};}catch(e){}
+// button in the server details window (top icon bar) and next to the connection error
+try{const _svdFV=svDetails;svDetails=async function(code){const r=await _svdFV.apply(this,arguments);try{const bar=[...document.querySelectorAll('#mbox .bar')].find(b=>b.dataset.top);if(bar&&!$('#svd_diag'))bar.insertAdjacentHTML('afterbegin',`<button id="svd_diag" class="btn g" title="تشخيص الاتصال وإصلاحه" style="font-size:18px;padding:6px 10px" onclick="svConnDiag('${code}')">🩺</button>`);}catch(e){}return r;};}catch(e){}
+
+
+/* ===== FW-1: super panel — «🔗 رابط ثابت مجاني عبر سيرفر Oracle» for a local server: one button sets up an SSH reverse tunnel from the
+   local server to the Oracle server (S6) and publishes it at https://<S6 domain>/relay/<code>. Fixed address, free, no Cloudflare name
+   publishing. Each step is verified; S6's own link is checked and rolled back automatically if anything goes wrong ===== */
+async function svCmdWait(code,cmd,args,ms){const r=await rpc('erp_server_cmd_add',{_token:ST.token,_code:code,_cmd:cmd,_args:args||{}});const t0=Date.now();while(Date.now()-t0<(ms||150000)){await new Promise(x=>setTimeout(x,5000));const c=(await rpc('erp_server_cmds_list',{_token:ST.token,_code:code})||[]).find(x=>x.id==r.id);if(c&&/done|failed|error/.test(c.status))return {ok:c.status=='done',v:c.result&&c.result.v!==undefined?c.result.v:c.result,raw:c};}throw new Error('انتهت المهلة بانتظار تنفيذ «'+cmd+'» على '+code);}
+function svRelayHost(exceptCode){return (typeof SERVERS!='undefined'?SERVERS:[]).find(x=>x.code!=exceptCode&&x.kind!='supabase'&&x.online&&x.specs&&x.specs.stable_ok&&x.specs.stable_url);}
+async function svRelaySetup(code){const s=svByCode(code);const H=svRelayHost(code);if(!s||s.kind=='supabase')return toast('غير متاح لهذا السيرفر');if(!H)return toast('لا يوجد سيرفر برابط ثابت متصل (مثل Oracle S6) لاستخدامه');
+ if(!confirm('🔗 إعداد رابط ثابت مجاني لـ '+code+' عبر '+H.code+'\n\n• يتصل '+code+' بـ '+H.code+' بنفق آمن، ويصبح رابطه:\n'+H.specs.stable_url+'/relay/'+code+'\n• يُفحص رابط '+H.code+' نفسه بعد التعديل ويُرجَع تلقائيًا إن تأثر — شركات '+H.code+' لا تتأثر.\n\nمتابعة؟'))return;
+ openM(`<h3 style="margin-top:0">🔗 رابط ثابت لـ ${esc(code)} عبر ${esc(H.code)}</h3><div id="rl_log" style="font-size:13px;line-height:1.9"></div>`,'wide');const L=t=>{const e=$('#rl_log');if(e)e.insertAdjacentHTML('beforeend','<div>'+t+'</div>');};
+ try{const port=17400+(+String(code).replace(/\D/g,'')||0);
+  if((+(s.specs||{}).runner||0)<14){L('⬆️ تحديث برنامج المراقبة على '+code+'…');const r=await svCmdWait(code,'update_runner');L(r.ok?'✅ '+esc(String(r.v)):'⚠️ '+esc(JSON.stringify(r.v)));await new Promise(x=>setTimeout(x,70000));await scLoadServers(true);}
+  if((+(H.specs||{}).runner||0)<9){L('⬆️ تحديث برنامج المراقبة على '+H.code+'…');const r=await svCmdWait(H.code,'update_runner');L(r.ok?'✅ '+esc(String(r.v)):'⚠️ '+esc(JSON.stringify(r.v)));await new Promise(x=>setTimeout(x,70000));await scLoadServers(true);}
+  L('🔑 تجهيز مفتاح الاتصال على '+code+'…');let pub=((svByCode(code).specs||{}).relay_pub)||'';if(!pub){const k=await svCmdWait(code,'relay_key');pub=(k.v&&k.v.pub)||'';if(!pub)throw new Error('تعذّر إنشاء المفتاح: '+JSON.stringify(k.v));}L('✅ المفتاح جاهز');
+  L('🛡️ تهيئة '+H.code+' لاستقبال النفق (مع فحص رابطه والتراجع التلقائي)…');const a=await svCmdWait(H.code,'relay_add',{code,port,pub});const av=typeof a.v=='string'?(()=>{try{return JSON.parse(a.v);}catch(e){return {err:a.v};}})():a.v;if(!a.ok||!av||!av.ok)throw new Error(H.code+': '+((av&&av.err)||JSON.stringify(a.v)));L('✅ '+H.code+' جاهز — رابط '+H.code+' نفسه يعمل');
+  L('🚇 تشغيل النفق من '+code+'…');const o=await svCmdWait(code,'relay_on',{host:av.host,user:av.user,port:av.port,url:av.url});const ov=o.v||{};
+  if(ov.relay_ok){L('✅ <b>الرابط الثابت يعمل:</b> <span dir="ltr">'+esc(av.url)+'</span> — ستتحول البرامج إليه تلقائيًا خلال دقيقة');}else L('⏳ النفق بدأ ولم يُؤكَّد بعد: '+esc(ov.relay_err||'')+' — يعيد '+code+' المحاولة تلقائيًا كل 30 ثانية');
+ }catch(e){L('<span class="low">❌ '+esc(e.message)+'</span>');}L('<div class="bar"><button class="btn o" onclick="closeM()">إغلاق</button></div>');}
+async function svRelayOff(code){if(!confirm('إيقاف الرابط الثابت لـ '+code+' والرجوع لرابط Cloudflare المؤقت؟'))return;try{await svCmdWait(code,'relay_off');const H=svRelayHost(code);if(H)await svCmdWait(H.code,'relay_del',{code});toast('تم إيقاف الرابط الثابت');}catch(e){toast('❌ '+e.message);}}
+// show the relay state and the buttons in the connection diagnosis
+try{const _sdpFW=svDiagPaint;svDiagPaint=async function(code){await _sdpFW.apply(this,arguments);try{const b=$('#svd_body');const s=svByCode(code);if(!b||!s||s.kind=='supabase'||svRelayHost(code)==null&&!(s.specs||{}).relay_url)return;const sp=s.specs||{};const bar=[...b.querySelectorAll('.bar')].pop();
+ const st=sp.relay_url?(sp.relay_ok?`✅ الرابط الثابت يعمل: <span dir="ltr">${esc(sp.relay_url)}</span>`:`⏳ الرابط الثابت مُعدّ ولا يعمل الآن (${esc(sp.relay_err||'يعيد المحاولة')}) — تعمل البرامج عبر رابط Cloudflare مؤقتًا`):'🔗 لا يوجد رابط ثابت — الرابط الحالي مؤقت من Cloudflare ويتغير عند الانقطاع';
+ b.insertAdjacentHTML('beforeend',`<div class="card" style="margin-top:8px;font-size:13px">${st}<div class="bar" style="margin-top:6px">${sp.relay_url?`<button class="btn o s" onclick="svRelayOff('${code}')">إيقاف الرابط الثابت</button>`:`<button class="btn g" onclick="svRelaySetup('${code}')">🔗 إعداد رابط ثابت مجاني عبر سيرفر Oracle</button>`}</div></div>`);}catch(e){}};}catch(e){}
 
 </script>
 </body>
