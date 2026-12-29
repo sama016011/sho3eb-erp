@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.29-GE';
+const BUILD='2026.12.29-GF';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -20693,7 +20693,7 @@ async function nlSupOpen(){if(!SUPER.length){try{SUPER=(await rpc('erp_companies
  NLE={mode:'sup',box:'nl_sed',L:nlMerge(T&&T.L),T,reopen:()=>nlSupShow()};NLE.L.labels=Object.assign({},(T&&T.L&&T.L.labels)||{});nlSupShow();}
 function nlSupApplies(T,id){if(!T)return !0;if((T.ex||[]).includes(id))return false;return (T.cos||[]).includes(id)||!(T.old||[]).includes(id);}
 function nlSupShow(){const T=NLE.T;const cos=window._nlSupSel||(window._nlSupSel=new Set(SUPER.filter(c=>T?nlSupApplies(T,c.id):false).map(c=>c.id)));
- openM(`<div class="bar" style="justify-content:space-between"><h3 style="margin:0">🧭 الواجهة الرئيسية العامة للشركات</h3><button class="btn o s" onclick="nlSupClose()">✖</button></div>
+ openM(`<div class="bar" style="justify-content:space-between"><h3 style="margin:0" data-noclose="1">🧭 الواجهة الرئيسية العامة للشركات</h3><button class="btn o s" title="إغلاق" onclick="nlSupClose()">✖</button></div>
   <p class="muted" style="font-size:12px;margin:4px 0">هذا الترتيب والأسماء تُطبَّق تلقائيًا على <b>كل شركة جديدة</b>، ويمكن تطبيقها على الشركات الحالية باختيارها. يمكن هنا تعديل الاسم الظاهر لأي قسم رئيسي أو فرعي أو تفريعة. ترتيب الشركة الخاص (من إعداداتها) يبقى له الأولوية، والأسماء من هنا تُطبّق دائمًا.</p>
   <div style="display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:10px;align-items:start"><div id="nl_sed" style="max-height:62vh;overflow:auto"></div>
   <div class="card" style="margin:0;max-height:62vh;overflow:auto"><b>🏢 تطبيق على الشركات الحالية</b><div class="bar" style="margin:4px 0"><button class="btn o s" onclick="window._nlSupSel=new Set(SUPER.map(c=>c.id));nlSupShow()">الكل</button><button class="btn o s" onclick="window._nlSupSel=new Set();nlSupShow()">لا شيء</button></div>
@@ -21110,6 +21110,15 @@ async function nlEditAll(on){const b=Object.assign({},ST.brand);b.navEditCos=on?
 try{const _nssGE=nlSupShow;nlSupShow=function(){const r=_nssGE.apply(this,arguments);try{const side=document.querySelector('#nl_sed')&&document.querySelector('#nl_sed').nextElementSibling;if(side&&!$('#nl_edcos')){const E=new Set((ST.brand||{}).navEditCos||[]);
  side.insertAdjacentHTML('beforeend',`<div id="nl_edcos" style="margin-top:10px;border-top:1px solid var(--bd);padding-top:8px"><b>⚙️ السماح بضبط الواجهة من إعدادات الشركة</b><div class="muted" style="font-size:11px;margin:2px 0 4px">يظهر تبويب «ضبط الواجهة الرئيسية» في إعدادات الشركة المحددة فقط (يُحفظ فورًا).</div><div class="bar" style="margin:4px 0"><button class="btn o s" onclick="nlEditAll(true)">الكل</button><button class="btn o s" onclick="nlEditAll(false)">لا شيء</button></div>
   ${SUPER.map(c=>`<label style="display:flex;gap:6px;align-items:center;font-size:13px;padding:2px 0"><input type="checkbox" style="width:auto" ${E.has(c.id)?'checked':''} onchange="nlEditTgl('${c.id}',this.checked)"> ${esc(c.name||c.code||c.id)}</label>`).join('')||'<span class="muted">لا شركات</span>'}</div>`);}}catch(e){}return r;};}catch(e){}
+
+
+/* ===== GF-1: one close button per window — a header «✖» that only calls closeM() is dropped when the standard close button is
+   present (windows that need their own close logic keep theirs and opt out of the standard one) ===== */
+try{const _omGF=openM;openM=function(){const r=_omGF.apply(this,arguments);try{const mb=$('#mbox');if(mb&&mb.querySelector('.mx-close')){mb.querySelectorAll('button').forEach(b=>{if(b.classList.contains('mx-close'))return;const t=(b.textContent||'').trim();if((t=='✖'||t=='✕'||t=='×')&&/^\s*closeM\(\)\s*;?\s*$/.test(b.getAttribute('onclick')||''))b.remove();});}}catch(e){}return r;};}catch(e){}
+/* ===== GF-2: «متوسط التكلفة الحالي» reachable from the menu (المخزون and المشتريات), not only from inside purchase reports ===== */
+try{[['المخزون','stockreport'],['المشتريات','purchreports']].forEach(([gn,after])=>{const g=NAV.find(x=>navGrpName(x.grp)==gn);if(!g||g.items.some(i=>i[0]=='fifocost'))return;const i=g.items.findIndex(x=>x[0]==after);g.items.splice(i<0?g.items.length:i+1,0,['fifocost','متوسط التكلفة الحالي','⚖️']);});}catch(e){}
+/* ===== GF-3: executive sales report — every button as an icon (label kept as tooltip) ===== */
+try{const _sxGF=PAGES.salesexec;PAGES.salesexec=async function(){const r=await _sxGF.apply(this,arguments);try{picoize($('#top'));document.querySelectorAll('#top button').forEach(b=>{if(!b.title&&/print/.test(b.getAttribute('onclick')||''))b.title='طباعة';});const bd=$('#body');if(bd){bd.querySelectorAll('.chips').forEach(c=>icoTabs(c));bd.querySelectorAll('.bar,.card').forEach(x=>picoize(x));}}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
