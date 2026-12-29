@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.29-GG';
+const BUILD='2026.12.29-GH';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -21328,6 +21328,24 @@ async function rsUndo(bid){if(!confirm('حذف الدورة التجريبية '
  ST.cache.product=null;const prods=await dbList('product');const rows=[];prods.forEach(p=>{const s=(b.snap||{})[p._id];if(s)rows.push({id:p._id,data:Object.assign(stripMeta(p),{stock:s.stock,cost:s.cost})});});for(let i=0;i<rows.length;i+=80)await dbPutMany('product',rows.slice(i,i+80));
  try{const used=((await kvGet('recipeuse',[]))||[]).filter(u=>u.demoBatch!=bid);await kvSet('recipeuse',used);}catch(e){}
  b.undone=true;b.undoneAt=Date.now();await kvSet('rsetup_batches',L);ST.cache.invoice=null;toast('✅ حُذفت الدورة التجريبية ('+inv.length+' سند)');PAGES.rsetup();}
+
+
+/* ===== GH-1: illustrated item pictures for the restaurant set-up — every item gets an original drawn picture (section colour,
+   large food emoji, item name) so the cashier grid, the menu and the reports show pictures straight away; a real photo can
+   replace it any time from the item card ===== */
+const RS_EMO=[[/شاورما.*لحم|لحم شاورما/,'🥙'],[/شاورما|ساندويتش/,'🌯'],[/وجبة/,'🍱'],[/بطاطس مقلية|بطاطس داخل/,'🍟'],[/شيش|طاووق/,'🍢'],[/كباب/,'🍢'],[/ريش/,'🍖'],[/دجاج شواية|دجاج كامل/,'🍗'],[/كبسة|رز كبسة/,'🍛'],[/كنافة/,'🍰'],[/آيس كريم/,'🍨'],[/عصير برتقال|برتقال/,'🍊'],[/مانجو/,'🥭'],[/كوكتيل|فراولة/,'🍓'],[/ليمون بالنعناع|نعناع/,'🌿'],[/إسبريسو|كابتشينو|لاتيه|بن إسبريسو/,'☕'],[/شاي/,'🍵'],[/قهوة سعودية|دلة|بن عربي|هيل/,'🫖'],[/بيبسي|سفن|ميرندا/,'🥤'],[/مياه/,'💧'],[/جبنة/,'🧀'],[/صوص|تومية|طحينة/,'🥣'],[/صدور دجاج|أفخاذ دجاج|دجاج/,'🍗'],[/لحم|غنم|بقري|مفروم/,'🥩'],[/أرز/,'🍚'],[/زيت|سمن/,'🫒'],[/بهارات|ملح|هيل/,'🧂'],[/سكر|قطر|شيرة/,'🍯'],[/خبز/,'🫓'],[/شعيرية|دقيق/,'🌾'],[/فستق/,'🥜'],[/ثوم/,'🧄'],[/بصل/,'🧅'],[/طماطم/,'🍅'],[/خيار/,'🥒'],[/بطاطس/,'🥔'],[/ليمون/,'🍋'],[/موز/,'🍌'],[/حليب/,'🥛'],[/ثلج/,'🧊'],[/فحم/,'🔥'],[/كوب|علبة|صحن|ورق|كيس/,'📦']];
+const RS_COL={'شاورما':['#f97316','#7c2d12'],'مشويات':['#dc2626','#450a0a'],'كبسة':['#d97706','#78350f'],'حلويات':['#db2777','#500724'],'عصائر':['#16a34a','#14532d'],'المقهى':['#92400e','#1c1917'],'مشروبات جاهزة':['#2563eb','#1e3a8a'],'تحضيرات المطبخ':['#0d9488','#134e4a'],'إضافات':['#7c3aed','#3b0764'],'':['#64748b','#1e293b']};
+function rsEmoji(n){const x=RS_EMO.find(([re])=>re.test(n));return x?x[1]:'🍽️';}
+function rsDraw(p){const S=400;const cv=document.createElement('canvas');cv.width=S;cv.height=S;const g=cv.getContext('2d');const col=RS_COL[p.category||(p.material=='مواد تغليف'?'':'')]||(p.raw?['#475569','#0f172a']:RS_COL['']);
+ const gr=g.createLinearGradient(0,0,S,S);gr.addColorStop(0,col[0]);gr.addColorStop(1,col[1]);g.fillStyle=gr;g.fillRect(0,0,S,S);
+ g.globalAlpha=.07;g.fillStyle='#fff';for(let i=0;i<7;i++){g.beginPath();g.arc((i*97)%S,(i*151)%S,40+i*12,0,7);g.fill();}g.globalAlpha=1;
+ g.fillStyle='rgba(255,255,255,.16)';g.beginPath();g.arc(S/2,S*0.43,120,0,7);g.fill();
+ g.fillStyle='#000';g.textAlign='center';g.textBaseline='middle';g.font='150px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';g.fillText(rsEmoji(p.name),S/2,S*0.43);
+ g.fillStyle='rgba(0,0,0,.35)';g.fillRect(0,S-92,S,92);g.fillStyle='#fff';g.direction='rtl';let fs=34;const nm=p.name.replace(/\s*\(.*\)\s*/,' ').trim();do{g.font='bold '+fs+'px Tahoma,Arial,sans-serif';fs-=2;}while(g.measureText(nm).width>S-30&&fs>16);g.fillText(nm,S/2,S-58);
+ g.font='16px Tahoma,Arial,sans-serif';g.fillStyle='rgba(255,255,255,.85)';g.fillText(p.raw?'مادة خام':(p.category||''),S/2,S-22);return cv.toDataURL('image/jpeg',0.82);}
+async function rsImages(onlyMissing){ST.cache.product=null;const prods=(await dbList('product')).filter(p=>p.rsetup&&(!onlyMissing||!p.hasImg));const buf=[];let n=0;for(const p of prods){try{buf.push({p,d:rsDraw(p)});n++;if(buf.length>=15)await pimgFlush(buf);}catch(e){}}await pimgFlush(buf);ST.cache.product=null;return n;}
+try{const _rmGH=rsMaster;rsMaster=async function(ck){const r=await _rmGH.apply(this,arguments);if(ck.has('i')){const n=await rsImages(true);rsLog('🖼️ الصور: '+n+' صورة توضيحية للأصناف (يمكن استبدال أي صورة بصورة حقيقية من بطاقة الصنف)');}return r;};}catch(e){}
+try{const _prGH=PAGES.rsetup;PAGES.rsetup=async function(){const r=await _prGH.apply(this,arguments);try{const ck=document.querySelector('.rs_ck[value="k"]');if(ck&&!document.querySelector('.rs_ck[value="i"]'))ck.closest('label').insertAdjacentHTML('afterend','<label style="display:flex;gap:6px;align-items:center;margin:0;font-size:13px"><input type="checkbox" class="rs_ck" value="i" checked style="width:auto"> 🖼️ صور توضيحية لكل الأصناف</label>');}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
