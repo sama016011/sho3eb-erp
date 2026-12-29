@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.29-GJ';
+const BUILD='2026.12.29-GK';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -21416,6 +21416,52 @@ const RS_EN={'صدور دجاج طازجة':'Fresh chicken breast','أفخاذ �
  'إضافة جبنة':'Extra cheese','صوص ثوم إضافي':'Extra garlic sauce','بطاطس داخل الساندويتش':'Fries inside','شوت إسبريسو إضافي':'Extra espresso shot'};
 async function rsFillEn(){ST.cache.product=null;const L=(await dbList('product')).filter(p=>p.rsetup&&!(p.nameEn||'').trim()&&RS_EN[p.name]);const rows=L.map(p=>({id:p._id,data:Object.assign(stripMeta(p),{nameEn:RS_EN[p.name]})}));for(let i=0;i<rows.length;i+=80)await dbPutMany('product',rows.slice(i,i+80));ST.cache.product=null;return rows.length;}
 try{const _rmGI=rsMaster;rsMaster=async function(ck){const r=await _rmGI.apply(this,arguments);try{const n=await rsFillEn();if(n)rsLog('🌐 الأسماء الإنجليزية: '+n+' صنف');}catch(e){}return r;};}catch(e){}
+
+
+/* ===== GK-1: thermal-safe logo & watermark — thermal printers drop light colours (orange, red, yellow…) so only the dark half of a
+   coloured logo printed. The receipt now uses a black version of the logo (every non-white, non-transparent pixel → black), and the
+   watermark is a real image (backgrounds are not printed by browsers) drawn as a light dot pattern that thermal paper can show. ===== */
+Object.assign(RC_DEF,{logoMono:true,maxPrints:0});
+let RCL={src:'',mono:'',wm:'',wmOp:0};
+function rcLogoBuild(cb){const l=rcLogo();if(!l){RCL={src:'',mono:'',wm:'',wmOp:0};return;}const op=+rcCfg().wmOp||8;if(RCL.src==l&&RCL.mono&&RCL.wmOp==op)return;const im=new Image();im.onload=()=>{try{const W=im.width,H=im.height;const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');g.drawImage(im,0,0);const d=g.getImageData(0,0,W,H);const md=g.createImageData(W,H);const wd=g.createImageData(W,H);const step=Math.max(2,Math.round(9-op/5));
+  const L=new Float32Array(W*H);for(let k=0;k<W*H;k++){const i=k*4;L[k]=0.3*d.data[i]+0.59*d.data[i+1]+0.11*d.data[i+2];}
+  let bo=0,bn=0,bl=0;for(let x=0;x<W;x++)for(const y of [0,H-1]){const k=y*W+x;bn++;if(d.data[k*4+3]>200&&L[k]<235){bo++;bl+=L[k];}}for(let y=0;y<H;y++)for(const x of [0,W-1]){const k=y*W+x;bn++;if(d.data[k*4+3]>200&&L[k]<235){bo++;bl+=L[k];}}
+  const solid=bo/bn>0.6;let thr=235,inv=false;if(solid){const hist=new Array(256).fill(0);for(let k=0;k<W*H;k++)hist[Math.min(255,L[k]|0)]++;let sum=0;for(let t=0;t<256;t++)sum+=t*hist[t];let sB=0,wB=0,best=0;const tot=W*H;for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=tot-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sum-sB)/wF;const v=wB*wF*(mB-mF)*(mB-mF);if(v>best){best=v;thr=t;}}const bgDark=(bl/Math.max(1,bo))<thr;inv=bgDark;}
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;const a=d.data[i+3];const lum=L[y*W+x];const on=a>70&&(solid?(inv?lum>thr:lum<thr):lum<235);if(on){md.data[i]=md.data[i+1]=md.data[i+2]=0;md.data[i+3]=255;if(x%step==0&&y%step==0){wd.data[i]=wd.data[i+1]=wd.data[i+2]=0;wd.data[i+3]=255;}}}
+  g.putImageData(md,0,0);const mono=c.toDataURL('image/png');g.clearRect(0,0,W,H);g.putImageData(wd,0,0);const wm=c.toDataURL('image/png');RCL={src:l,mono,wm,wmOp:op};if(cb)cb();}catch(e){}};im.src=l;}
+setInterval(()=>{try{if(ST.user&&!ST.isSuper)rcLogoBuild();}catch(e){}},4000);
+try{const _rpGK=rcPost;rcPost=function(h,C,inv){C=C||rcCfg();if(!h||h.includes('<!--rcx-->'))return h;const wm=C.wm;const l=rcLogo();
+ // logo: swap for the black version
+ if(C.logoMono!==false&&l&&RCL.src==l&&RCL.mono)h=h.split(l).join('\u0000LOGO\u0000');
+ h=_rpGK.call(this,h,Object.assign({},C,{wm:false}),inv);
+ if(C.logoMono!==false&&RCL.mono)h=h.split('\u0000LOGO\u0000').join(RCL.mono);else h=h.split('\u0000LOGO\u0000').join(l);
+ if(wm&&l){const src=(RCL.src==l&&RCL.wm)?RCL.wm:l;const op=(RCL.src==l&&RCL.wm)?1:Math.min(40,Math.max(3,+C.wmOp||8))/100;h=h.replace(/<body([^>]*)>/,`<body$1><div style="position:relative">`+`<img src="${src}" style="position:absolute;left:50%;top:180px;transform:translateX(-50%);width:62%;opacity:${op};z-index:0;pointer-events:none">`).replace('</body>','</div></body>').replace('</head>','<style>body *{position:relative;z-index:1}body img[src="'+src.slice(0,40)+'"]{z-index:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head>');}
+ return h;};}catch(e){}
+// direct thermal canvas: black logo at the top as well
+try{const _prcGK=posRcptCanvas;posRcptCanvas=function(inv,change,wmm){const cv=_prcGK.apply(this,arguments);try{const C=rcCfg();if(!C.logo||!RCL.mono)return cv;const im=window._rcMonoImg&&window._rcMonoImg.src==RCL.mono?window._rcMonoImg:null;if(!im){window._rcMonoImg=new Image();window._rcMonoImg.src=RCL.mono;return cv;}if(!im.complete)return cv;const W=cv.width;const s=Math.min(W*0.5/im.width,110/im.height);const w=Math.round(im.width*s),h=Math.round(im.height*s);const out=document.createElement('canvas');out.width=W;out.height=cv.height+h+10;const g=out.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,out.height);g.drawImage(im,Math.round((W-w)/2),6,w,h);g.drawImage(cv,0,h+10);return out;}catch(e){return cv;}};}catch(e){}
+
+/* ===== GK-2: re-print limit — after N prints of the same invoice, every further print needs a supervisor password and a reason; the
+   reasons are kept with the invoice's print log ===== */
+async function rcPrnLog(inv){try{const id=String(inv._id||inv.no||'').replace(/[^\w-]/g,'_');return id?((await dbGetMany('prnlog',[id]))[0]||null):null;}catch(e){return null;}}
+function rcReprintAuth(inv,count,max){return new Promise(async res=>{let cs=[];try{cs=await getCashiers();}catch(e){}const sups=supsOf(cs,inv.branchId||'');const all=sups.length?sups:cs.filter(c=>c.supervisor);window._rcRA={res,inv,sups:all};
+ openM(`<h3>🔐 إعادة طباعة الفاتورة ${esc(inv.no||'')}</h3><p class="muted" style="font-size:13px">طُبعت هذه الفاتورة ${count} مرة، والحد المسموح ${max}. إعادة الطباعة تحتاج موافقة المشرف وسببًا.</p>
+  <label>المشرف</label><select id="ra_u">${all.map(c=>`<option value="${esc(c.username)}">${esc(c.name||c.username)}</option>`).join('')||'<option value="">— لا يوجد مشرف مُكوَّد —</option>'}</select>
+  <label>كلمة مرور المشرف</label><input id="ra_pw" type="password" onkeydown="if(event.key=='Enter')rcRAok()">
+  <label>سبب إعادة الطباعة</label><select id="ra_r" onchange="$('#ra_o').style.display=this.value=='أخرى'?'':'none'"><option>طلب العميل نسخة إضافية</option><option>تلف الإيصال / سوء الطباعة</option><option>للمحاسبة / المراجعة</option><option>أخرى</option></select><input id="ra_o" placeholder="اكتب السبب" style="display:none;margin-top:6px">
+  <div id="ra_m" class="muted" style="margin-top:4px"></div><div class="bar" style="margin-top:10px"><button class="btn g" onclick="rcRAok()">🖨️ موافقة وطباعة</button><button class="btn o" onclick="closeM();window._rcRA&&window._rcRA.res(null)">إلغاء</button></div>`);setTimeout(()=>{const i=$('#ra_pw');if(i)i.focus();},80);});}
+async function rcRAok(){const X=window._rcRA;if(!X)return;const u=$('#ra_u').value;const pw=$('#ra_pw').value;let reason=$('#ra_r').value;if(reason=='أخرى')reason=($('#ra_o').value||'').trim();if(!reason)return $('#ra_m').innerHTML='<span class="low">اكتب السبب</span>';
+ if(!u||!await verifyCashierPw(u,pw))return $('#ra_m').innerHTML='<span class="low">كلمة مرور المشرف غير صحيحة</span>';const sp=X.sups.find(c=>c.username==u)||{};closeM();window._rcRA=null;X.res({sup:u,supName:sp.name||u,reason});}
+try{const _prGK=posReceipt;posReceipt=async function(inv,change,force){try{if(!inv)return;const C=rcCfg();const max=+C.maxPrints||0;if(max>0){const P=posPrnCfg();if(!force&&P.auto===false)return;const done=await rcPrnGet(inv);if(done>=max){const a=await rcReprintAuth(inv,done,max);if(!a)return toast('أُلغيت إعادة الطباعة');
+   const lg=await rcPrnLog(inv)||{};const id=String(inv._id||inv.no||'').replace(/[^\w-]/g,'_');const rp=(lg.reprints||[]).concat([{at:Date.now(),by:(ST.user&&ST.user.username)||'',sup:a.sup,supName:a.supName,reason:a.reason,n:done+1}]);try{await dbPut('prnlog',id,Object.assign({},stripMeta(lg),{n:done,no:inv.no||'',reprints:rp}));}catch(e){}try{audLog&&audLog('pos_reprint',{info:(inv.no||'')+' — '+a.reason+' — '+a.supName});}catch(e){}}
+   const r=await _prGK.call(this,inv,change,true);if(!C.copyLbl){const n=Math.max(1,Math.min(5,+C.copies||+posPrnCfg().copies||1));rcPrnSet(inv,done+n);}return r;}}catch(e){}return _prGK.apply(this,arguments);};}catch(e){}
+// settings: logo + limit
+try{const _rcGK=rcCardHtml;rcCardHtml=function(){let h=_rcGK.apply(this,arguments);const C=rcCfg();const add=`<label style="display:flex;gap:5px;align-items:center;margin:0;font-size:13px"><input type="checkbox" class="rc_f" data-k="logoMono" style="width:auto" ${C.logoMono!==false?'checked':''} onchange="rcPreview()"> شعار أسود واضح للطابعات الحرارية</label>`;
+ h=h.replace('<b style="font-size:13px">✨ خيارات إضافية للإيصال</b><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:5px;margin-top:6px">','<b style="font-size:13px">✨ خيارات إضافية للإيصال</b><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:5px;margin-top:6px">'+add);
+ h=h.replace('<div><label>شفافية العلامة المائية %</label>','<div><label>حد الطباعة لكل فاتورة (0 = بلا حد) — بعده يلزم المشرف وسبب</label><input type="number" class="rc_n" data-k="maxPrints" min="0" max="20" value="'+(+C.maxPrints||0)+'"></div><div><label>كثافة العلامة المائية %</label>');return h;};}catch(e){}
+
+/* ===== GK-3: cashier app — the open-shift list is drawn once (it was repeated when the screen refreshed several times) ===== */
+try{const _pagGK=posAppGate;let _pagBusy=0;posAppGate=async function(){const my=++_pagBusy;document.querySelectorAll('#pa_open').forEach(x=>x.remove());const r=await _pagGK.apply(this,arguments);setTimeout(()=>{const L=document.querySelectorAll('#pa_open');L.forEach((x,i)=>{if(i<L.length-1)x.remove();});},50);return r;};}catch(e){}
+setInterval(()=>{try{const L=document.querySelectorAll('#pa_open');if(L.length>1)L.forEach((x,i)=>{if(i)x.remove();});}catch(e){}},700);
 
 </script>
 </body>
