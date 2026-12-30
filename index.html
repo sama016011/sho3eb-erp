@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.30-GW';
+const BUILD='2026.12.30-GX';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -22544,6 +22544,28 @@ try{const g=NAV.find(x=>x.items.some(i=>i[0]=='devcenter'));if(g&&!g.items.some(
 function ordAppBar(){if(ST.appMode!='orders')return;let b=document.getElementById('ordbar');if(!b){b=document.createElement('div');b.id='ordbar';b.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:900;display:flex;background:#fff;border-top:3px solid #b91c1c;box-shadow:0 -4px 14px #0002';document.body.appendChild(b);document.body.style.paddingBottom='64px';}
  b.innerHTML=[['tableorders','🪑','الطاولات'],['aggr','🛵','المنصات والموقع'],['kds','👨‍🍳','المطبخ']].map(([k,i,t])=>`<button onclick="go('${k}')" style="flex:1;border:0;background:${ST.page==k?'#b91c1c':'transparent'};color:${ST.page==k?'#fff':'#334155'};padding:8px 0;font:inherit;font-weight:800;cursor:pointer"><div style="font-size:22px">${i}</div><div style="font-size:12px">${t}</div></button>`).join('');}
 try{const _goOB=go;go=function(){const r=_goOB.apply(this,arguments);try{setTimeout(ordAppBar,50);}catch(e){}return r;};}catch(e){}
+
+
+/* ===== GW-3: 📡 live order radar on every staff screen — new QR-table orders, delivery-platform orders, website orders, dishes
+   ready to serve from the kitchen and waiter / bill calls: a floating badge + sound + system notification (when the tab is in
+   the background), with a drop-down list that takes you straight to the order; for anyone allowed to see table orders,
+   platforms or website orders ===== */
+let RDR={t:null,seen:null,items:[],open:false,first:true};
+function rdrOn(){try{return ST.user&&!ST.isSuper&&['tableorders','aggr','weborders','kds'].some(k=>canSee(k));}catch(e){return false;}}
+async function rdrPoll(){if(!rdrOn()){rdrDraw();return;}try{const now=Date.now(),H=6*36e5;const [TO,TC,WO]=await Promise.all([dbList('tableorder').catch(()=>[]),dbList('tablecall').catch(()=>[]),canSee('weborders')?dbList('weborder').catch(()=>[]):[]]);const I=[];
+ TO.filter(o=>now-(+o.at||0)<H).forEach(o=>{const who=o.agg?('🛵 '+(o.agg.chName||o.agg.ch||'')+' '+(o.agg.ext||'')):('🪑 طاولة '+(o.table||''));if(o.status=='new')I.push({k:'n:'+o._id,ic:'📥',c:'#0ea5e9',t:'طلب جديد • '+who,s:m(o.total||0),go:o.agg&&o.agg.ch!='web'?'aggr':'tableorders',at:+o.at||0});if(o.status=='ready')I.push({k:'r:'+o._id+':'+((o.log||[]).length),ic:'✅',c:'#16a34a',t:'جاهز للتقديم • '+who,s:(o.items||[]).filter(x=>!/^↳/.test(x.name||'')).length+' صنف',go:'tableorders',at:+(((o.log||[]).slice(-1)[0]||{}).at)||+o.at||0});});
+ TC.filter(c=>c.status=='new'&&now-(+c.at||0)<H).forEach(c=>I.push({k:'c:'+c._id,ic:c.kind=='bill'?'🧾':'🛎️',c:'#8b5cf6',t:(c.kind=='bill'?'طلب الحساب':'استدعاء النادل')+' • طاولة '+(c.table||''),s:'',go:'tableorders',at:+c.at||0,call:c._id}));
+ WO.filter(o=>['new','confirmed'].includes(o.status)&&now-(+o.at||0)<H&&!TO.some(t=>t._id=='WB-'+o.no)).forEach(o=>I.push({k:'w:'+o._id,ic:'🌐',c:'#db2777',t:'طلب الموقع '+(o.no||'')+' • '+(o.name||''),s:m(o.total||0),go:'weborders',at:+o.at||0}));
+ I.sort((a,b)=>b.at-a.at);if(!RDR.seen){try{RDR.seen=new Set(JSON.parse(sessionStorage.getItem('rdrSeen')||'[]'));}catch(e){RDR.seen=new Set();}}
+ const fresh=I.filter(x=>!RDR.seen.has(x.k));if(fresh.length&&!RDR.first){try{kdsBeep();}catch(e){}const x=fresh[0];toast(x.ic+' '+x.t+(fresh.length>1?' (+'+(fresh.length-1)+')':''));if(document.hidden&&window.Notification&&Notification.permission=='granted'){try{new Notification(x.ic+' '+x.t,{body:x.s||'',tag:'rdr'});}catch(e){}}}
+ fresh.forEach(x=>RDR.seen.add(x.k));try{sessionStorage.setItem('rdrSeen',JSON.stringify([...RDR.seen].slice(-400)));}catch(e){}RDR.first=false;RDR.items=I;}catch(e){}rdrDraw();}
+function rdrDraw(){let b=document.getElementById('rdrbox');if(!rdrOn()||!RDR.items.length&&!RDR.open){if(b)b.remove();return;}if(!b){b=document.createElement('div');b.id='rdrbox';b.style.cssText='position:fixed;left:14px;z-index:950;font-family:inherit';document.body.appendChild(b);}b.style.bottom=(document.getElementById('ordbar')?78:18)+'px';
+ const n=RDR.items.filter(x=>x.ic=='📥'||x.ic=='🌐').length,r=RDR.items.filter(x=>x.ic=='✅').length,c=RDR.items.filter(x=>x.call).length;
+ b.innerHTML=(RDR.open?`<div style="background:var(--card,#fff);border:1px solid var(--bd,#ddd);border-radius:14px;box-shadow:0 10px 30px #0003;width:330px;max-height:60vh;overflow:auto;margin-bottom:8px;padding:8px"><div class="bar" style="justify-content:space-between"><b>📡 الطلبات الحية</b><button class="btn o s" onclick="RDR.open=false;rdrDraw()">✕</button></div>${RDR.items.length?RDR.items.slice(0,30).map(x=>`<div style="display:flex;gap:8px;align-items:center;padding:7px 4px;border-top:1px solid var(--bd,#eee);cursor:pointer" onclick="RDR.open=false;go('${x.go}')"><span style="font-size:20px">${x.ic}</span><div style="flex:1"><div style="font-weight:700;font-size:13px">${esc(x.t)}</div><div class="muted" style="font-size:11px">${new Date(x.at).toLocaleTimeString(LOC(),{hour:'2-digit',minute:'2-digit'})} ${x.s?'• '+esc(x.s):''}</div></div>${x.call?`<button class="btn g s" onclick="event.stopPropagation();rdrCallDone('${x.call}')">تم</button>`:''}</div>`).join(''):'<div class="muted" style="padding:10px">لا توجد طلبات حالية</div>'}</div>`:'')+
+ `<button onclick="RDR.open=!RDR.open;rdrDraw()" style="display:flex;gap:6px;align-items:center;border:0;border-radius:999px;padding:9px 14px;background:#0f172a;color:#fff;font:inherit;font-weight:800;box-shadow:0 6px 18px #0004;cursor:pointer">📡 ${n?`<span style="background:#0ea5e9;border-radius:99px;padding:1px 8px">📥 ${n}</span>`:''}${r?`<span style="background:#16a34a;border-radius:99px;padding:1px 8px">✅ ${r}</span>`:''}${c?`<span style="background:#8b5cf6;border-radius:99px;padding:1px 8px">🛎️ ${c}</span>`:''}${!n&&!r&&!c?'<span>الطلبات</span>':''}</button>`;}
+async function rdrCallDone(id){try{const x=(await dbGetMany('tablecall',[id]))[0];if(x)await dbPut('tablecall',id,Object.assign(stripMeta(x),{status:'done',doneAt:Date.now(),by:(ST.user||{}).username||''}));if(ST.page=='tableorders')PAGES.tableorders();}catch(e){}rdrPoll();}
+function rdrStart(){if(RDR.t)return;RDR.t=setInterval(()=>{if(!document.hidden||Date.now()%3==0)rdrPoll();},20000);setTimeout(rdrPoll,4000);}
+try{const _goRD=go;go=function(){const r=_goRD.apply(this,arguments);try{rdrStart();setTimeout(rdrDraw,80);}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
