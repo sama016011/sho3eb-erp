@@ -25,7 +25,7 @@ import urllib.request, urllib.error, urllib.parse
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.1"
+VERSION = "1.2"
 MAIN_URL = "https://ggkofxjfiijbdhqgelog.supabase.co"
 MAIN_KEY = "sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -256,6 +256,12 @@ class Driver:
     def face_photo(self, pin, jpg_b64):
         raise NotImplementedError("إضافة الوجه من صورة غير مدعومة لهذا النوع")
 
+    def set_time(self, dt):
+        raise NotImplementedError("ضبط الوقت غير مدعوم لهذا النوع")
+
+    def now_local(self):
+        return datetime.utcnow() + timedelta(hours=self.tz)
+
 
 class ZKDriver(Driver):
     """ZKTeco and compatible (Biotime, ZK SpeedFace, MB, K40, iClock, Uface…) over TCP/UDP 4370 using pyzk."""
@@ -359,6 +365,17 @@ class ZKDriver(Driver):
                 c.save_user_template(ex, fingers)
         finally:
             c.disconnect()
+
+
+def _zk_set_time(self, dt):
+    c = self.conn()
+    try:
+        c.set_time(dt)
+    finally:
+        c.disconnect()
+
+
+ZKDriver.set_time = _zk_set_time
 
 
 class HikDriver(Driver):
@@ -480,6 +497,17 @@ class HikDriver(Driver):
         return out
 
 
+def _hik_set_time(self, dt):
+    tzh = self.tz
+    sign = "-" if tzh >= 0 else "+"      # POSIX style: CST-3:00:00 = UTC+3
+    tz = "CST%s%d:%02d:00" % (sign, int(abs(tzh)), int(round((abs(tzh) % 1) * 60)))
+    self.req("/ISAPI/System/time", '<?xml version="1.0" encoding="UTF-8"?><Time><timeMode>manual</timeMode><localTime>%s</localTime><timeZone>%s</timeZone></Time>'
+             % (dt.strftime("%Y-%m-%dT%H:%M:%S"), tz), "PUT", xml=True)
+
+
+HikDriver.set_time = _hik_set_time
+
+
 class DahuaDriver(Driver):
     """Dahua access / attendance terminals (ASI…) over the HTTP CGI API (digest)."""
 
@@ -516,6 +544,13 @@ class DahuaDriver(Driver):
 
     def delete_user(self, pin):
         self.get("/cgi-bin/AccessUser.cgi?action=removeMulti&UserIDList[0]=" + urllib.parse.quote(str(pin)))
+
+
+def _dh_set_time(self, dt):
+    self.get("/cgi-bin/global.cgi?action=setCurrentTime&time=" + urllib.parse.quote(dt.strftime("%Y-%m-%d %H:%M:%S")))
+
+
+DahuaDriver.set_time = _dh_set_time
 
 
 class SupremaDriver(Driver):
@@ -696,6 +731,8 @@ class Bridge:
         self.erp = ERP(cfg)
         self.state = jload(STATE_PATH, {"last": {}, "sn": {}})
         self.devs = []
+        self.all_devs = []
+        self.auto = {}
         self.emps = None
         self.emps_t = 0
         self.adms = None
@@ -706,8 +743,68 @@ class Bridge:
     # ---- devices / employees
     def load_devs(self):
         L = [d for d in self.erp.list("att_dev") if d.get("active", True)]
+        self.all_devs = L
         mine = [d for d in L if not d.get("agent") or d.get("agent") == self.agent_id]
         self.devs = mine
+        try:
+            r = self.erp.get_many("kv", ["devauto"])
+            self.auto = (r[0].get("v") if r else None) or {}
+        except Exception:
+            self.auto = {}
+
+    def in_scope(self, d, e):
+        if d.get("scope") == "emps":
+            return e["_id"] in (d.get("emps") or [])
+        if d.get("scope") == "branch" and d.get("branches"):
+            return e.get("branchId") in d.get("branches")
+        return True
+
+    def spread_templates(self, src, emp_id, u, tpls):
+        """Copy templates captured on one device to every other device of the employee (same brand family)."""
+        if not tpls or not (self.auto or {}).get("copyTpl"):
+            return 0
+        e = next((x for x in self.employees() if x["_id"] == emp_id), None)
+        if not e:
+            return 0
+        n = 0
+        for d2 in getattr(self, "all_devs", []):
+            if d2["_id"] == src["_id"] or d2.get("brand") not in ("zk", "zkadms") or not self.in_scope(d2, e):
+                continue
+            if d2.get("agent") and d2.get("agent") != self.agent_id:
+                self.erp.put("dev_cmd", "", {"type": "att_copy", "dev": d2["_id"], "agent": d2.get("agent"), "empId": emp_id, "tpl": tpls,
+                                             "user": u, "status": "new", "at": int(time.time() * 1000), "by": "auto"})
+            else:
+                try:
+                    self.exec_cmd({"type": "att_copy", "dev": d2["_id"], "empId": emp_id, "tpl": tpls, "user": u})
+                except Exception as ex:
+                    log("auto copy to", d2.get("name"), "failed:", ex)
+                    continue
+            n += 1
+        if n:
+            log("templates of", e.get("name"), "copied to", n, "device(s)")
+        return n
+
+    def time_sync(self, force_dev=None):
+        if not force_dev and not (self.auto or {}).get("timeSync"):
+            return
+        today_s = datetime.now().strftime("%Y-%m-%d")
+        for d in self.devs:
+            if force_dev and d["_id"] != force_dev:
+                continue
+            if d.get("brand") not in ("zk", "hik", "dahua"):
+                continue
+            if not force_dev and self.state.setdefault("tsync", {}).get(d["_id"]) == today_s:
+                continue
+            drv = DRIVERS[d["brand"]](d, self)
+            try:
+                drv.set_time(drv.now_local())
+                self.state.setdefault("tsync", {})[d["_id"]] = today_s
+                jsave(STATE_PATH, self.state)
+                log("clock of", d.get("name"), "synchronised")
+            except Exception as ex:
+                log("time sync", d.get("name"), "failed:", ex)
+                if force_dev:
+                    raise
 
     def dev_by_sn(self, sn):
         for d in self.devs:
@@ -720,7 +817,7 @@ class Bridge:
             self.state["sn"][sn] = {"ip": ip, "at": int(time.time() * 1000)}
 
     def employees(self):
-        if self.emps is None or time.time() - self.emps_t > 600:
+        if self.emps is None or time.time() - self.emps_t > 180:
             E = self.erp.list("hr_emp")
             self.emps = E
             self.emps_t = time.time()
@@ -747,6 +844,9 @@ class Bridge:
             return 0
         tz = float(dev.get("tz", 3) or 3)
         pm = self.pin_map()
+        if any((str(r[0]).lstrip("0") or "0") not in pm for r in recs) and time.time() - self.emps_t > 30:
+            self.emps = None          # a new employee may have just been added: refresh once
+            pm = self.pin_map()
         logs, punches, touched = [], [], {}
         for pin, dt, ver, state in recs:
             key = str(pin).lstrip("0") or "0"
@@ -820,7 +920,10 @@ class Bridge:
             for pin, r in regs.items():
                 e = pm.get(pin.lstrip("0") or "0")
                 if e:
-                    self.reg_update(e["_id"], d, fp=[int(x) for x in r["fp"].keys() if str(x).isdigit()], face=r["face"], tpls=[{"fid": int(k), "tmp": v} for k, v in r["fp"].items() if v])
+                    tp = [{"fid": int(k), "tmp": v} for k, v in r["fp"].items() if v]
+                    self.reg_update(e["_id"], d, fp=[int(x) for x in r["fp"].keys() if str(x).isdigit()], face=r["face"], tpls=tp)
+                    if tp:
+                        self.spread_templates(d, e["_id"], {"pin": pin, "name": e.get("name", "")}, tp)
 
     def adms_ack(self, sn, body):
         pass
@@ -917,6 +1020,9 @@ class Bridge:
             return self.self_update(c)
         if t == "agent_service":
             return install_service()
+        if t == "att_time":
+            self.time_sync(c.get("dev"))
+            return "ضُبطت ساعة الجهاز على وقت الوسيط " + datetime.now().strftime("%H:%M:%S")
         if t == "scale_sync":
             data = base64.b64decode(c["b64"]) if c.get("b64") else (("\ufeff" if c.get("enc") == "bom" else "") + (c.get("content") or "")).encode("utf-8")
             if c.get("mode") == "tcp":
@@ -989,7 +1095,8 @@ class Bridge:
                         tp = [r] if r.get("tmp") else []
                 self.reg_update(c["empId"], d, fp=[int(c.get("finger") or 0)] if c.get("kind", "finger") == "finger" else None,
                                 face=c.get("kind") == "face", tpls=tp, pin=u.get("pin"))
-                return "تم التسجيل"
+                n2 = self.spread_templates(d, c["empId"], u, [x for x in tp if x.get("tmp")]) if d.get("brand") in ("zk",) else 0
+                return "تم التسجيل" + (" ونُسخت البصمة إلى %d جهاز آخر" % n2 if n2 else "")
             if t == "att_face_photo":
                 drv.face_photo(u.get("pin"), c.get("photo") or "")
                 self.reg_update(c["empId"], d, face=True, pin=u.get("pin"))
@@ -1160,6 +1267,7 @@ class Bridge:
                     t_dev = time.time()
                 self.run_cmds()
                 self.pull_all()
+                self.time_sync()
                 self.beat()
             except Exception as e:
                 log("loop error:", e)
