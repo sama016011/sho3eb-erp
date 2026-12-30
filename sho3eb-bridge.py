@@ -10,10 +10,13 @@ Runs on any PC inside the branch network (Windows / Linux / macOS, Python 3.8+) 
       - sends employees to the devices, starts finger / face enrollment, copies templates between devices of a branch
   * smart label scales: writes the PLU list into the scale software import folder, or sends it to the scale over TCP
 
-Setup (once):
-    python sho3eb-bridge.py --setup        # asks for the company code, a dedicated user and a name for this bridge
-    python sho3eb-bridge.py                # run (keep it running; install as a service / scheduled task at startup)
-Optional, only for ZKTeco pull mode:   pip install pyzk
+Setup (once) — in the ERP: Device Center → «ربط وسيط جديد» gives a one-time pairing code, then on this PC:
+    python sho3eb-bridge.py --pair SHB1-xxxxxxxx      # links the bridge and registers it to start automatically
+Other options:
+    python sho3eb-bridge.py                # run in the foreground
+    python sho3eb-bridge.py --service      # (re)register automatic start with Windows / Linux
+    python sho3eb-bridge.py --setup        # manual setup with a user name and password
+The ZKTeco library (pyzk) is installed automatically the first time a ZKTeco device is added.
 
 The password you type stays on this PC (sho3eb-bridge.json next to this file). Use a dedicated user with HR permissions.
 """
@@ -22,7 +25,7 @@ import urllib.request, urllib.error, urllib.parse
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.0"
+VERSION = "1.1"
 MAIN_URL = "https://ggkofxjfiijbdhqgelog.supabase.co"
 MAIN_KEY = "sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -184,6 +187,36 @@ def http_open(url, user=None, pw=None, data=None, method=None, headers=None, tim
         return r.read()
 
 
+def need_pyzk():
+    try:
+        from zk import ZK
+        return ZK
+    except ImportError:
+        pass
+    if not getattr(need_pyzk, "tried", False):
+        need_pyzk.tried = True
+        import subprocess
+        log("installing pyzk (ZKTeco library)…")
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--user", "pyzk"], check=False, timeout=300,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            log("pip failed:", e)
+        try:
+            import importlib, site
+            importlib.invalidate_caches()
+            try:
+                sys.path.append(site.getusersitepackages())
+            except Exception:
+                pass
+            from zk import ZK
+            log("pyzk installed")
+            return ZK
+        except ImportError:
+            pass
+    raise RuntimeError("تعذّر تثبيت مكتبة ZKTeco تلقائيًا — نفّذ على جهاز الوسيط:  python -m pip install pyzk")
+
+
 VERIFY = {0: "password", 1: "finger", 2: "card", 3: "password", 4: "card", 15: "face", 9: "face", 25: "palm"}
 
 
@@ -228,10 +261,7 @@ class ZKDriver(Driver):
     """ZKTeco and compatible (Biotime, ZK SpeedFace, MB, K40, iClock, Uface…) over TCP/UDP 4370 using pyzk."""
 
     def conn(self):
-        try:
-            from zk import ZK
-        except ImportError:
-            raise RuntimeError("ثبّت مكتبة pyzk أولًا:  pip install pyzk")
+        ZK = need_pyzk()
         z = ZK(self.d.get("ip"), port=int(self.d.get("port") or 4370), timeout=15,
                password=int(self.d.get("commKey") or 0), force_udp=bool(self.d.get("udp")), ommit_ping=True)
         return z.connect()
@@ -881,6 +911,12 @@ class Bridge:
 
     def exec_cmd(self, c):
         t = c.get("type")
+        if t == "net_scan":
+            return self.net_scan(c)
+        if t == "agent_update":
+            return self.self_update(c)
+        if t == "agent_service":
+            return install_service()
         if t == "scale_sync":
             data = base64.b64decode(c["b64"]) if c.get("b64") else (("\ufeff" if c.get("enc") == "bom" else "") + (c.get("content") or "")).encode("utf-8")
             if c.get("mode") == "tcp":
@@ -961,6 +997,8 @@ class Bridge:
             if t == "att_users":
                 U = drv.users()
                 pm = self.pin_map()
+                self.erp.put("dev_users", d["_id"], {"dev": d["_id"], "at": int(time.time() * 1000), "users": [
+                    {"pin": str(x.get("pin") or ""), "name": x.get("name") or "", "fp": len(x.get("fp") or []), "face": bool(x.get("face")), "card": x.get("card") or ""} for x in U][:5000]})
                 for x in U:
                     e = pm.get(str(x.get("pin") or "").lstrip("0") or "0")
                     if e:
@@ -975,6 +1013,93 @@ class Bridge:
                 self.reg_update(c["empId"], d, fp=[int(x["fid"]) for x in tp], pin=u.get("pin"))
                 return "نُسخت %d بصمة" % len(tp)
         raise RuntimeError("أمر غير معروف: " + str(t))
+
+    # ---- discovery of devices on the local network
+    def net_scan(self, c):
+        ip = local_ip()
+        nets = [x.strip() for x in str(c.get("nets") or "").split(",") if x.strip()] or [".".join(ip.split(".")[:3])]
+        ports = {4370: "zk", 37777: "dahua", 8000: "hik", 80: "http", 443: "https", 5001: "scale", 5002: "scale", 2000: "scale", 20304: "scale", 9100: "printer", 3001: "scale"}
+        found = {}
+        hosts = ["%s.%d" % (n, i) for n in nets for i in range(1, 255)]
+        lockf = threading.Lock()
+
+        def probe(h):
+            for p in ports:
+                try:
+                    with socket.create_connection((h, p), timeout=0.35):
+                        with lockf:
+                            found.setdefault(h, []).append(p)
+                except Exception:
+                    pass
+        th = []
+        for h in hosts:
+            t_ = threading.Thread(target=probe, args=(h,), daemon=True)
+            th.append(t_)
+            t_.start()
+            if len([x for x in th if x.is_alive()]) > 96:
+                time.sleep(0.05)
+        for t_ in th:
+            t_.join(3)
+        res = []
+        for h, P in sorted(found.items(), key=lambda x: [int(z) for z in x[0].split(".")]):
+            P = sorted(P)
+            kind, model, sn, info = "", "", "", ""
+            if 4370 in P:
+                kind = "zk"
+                try:
+                    ZK = need_pyzk()
+                    z = ZK(h, port=4370, timeout=5, ommit_ping=True).connect()
+                    try:
+                        model = (z.get_device_name() or "").strip()
+                        sn = (z.get_serialnumber() or "").strip()
+                        info = "%s مستخدم" % len(z.get_users() or [])
+                    finally:
+                        z.disconnect()
+                except Exception as e:
+                    info = "يحتاج كلمة اتصال (Comm Key)" if "auth" in str(e).lower() else ""
+            elif 37777 in P:
+                kind = "dahua"
+            elif 8000 in P or 80 in P or 443 in P:
+                for sch, pp in (("http", 80), ("https", 443)):
+                    if pp not in P:
+                        continue
+                    try:
+                        http_open("%s://%s/ISAPI/System/deviceInfo" % (sch, h), timeout=3)
+                        kind = "hik"
+                    except urllib.error.HTTPError as e:
+                        au = (e.headers.get("WWW-Authenticate") or "") + " " + (e.headers.get("Server") or "")
+                        if e.code == 401 and ("Digest" in au or "DNVRS" in au or "App-webs" in au or "webserver" in au.lower()):
+                            kind = "hik"
+                    except Exception:
+                        pass
+                    if kind:
+                        break
+                if not kind and 8000 in P:
+                    kind = "hik"
+            elif any(p in P for p in (5001, 5002, 2000, 20304, 3001)):
+                kind = "scale"
+            elif 9100 in P:
+                kind = "printer"
+            res.append({"ip": h, "ports": P, "kind": kind, "model": model, "sn": sn, "info": info})
+        self.erp.put("dev_scan", self.agent_id, {"agent": self.agent_id, "at": int(time.time() * 1000), "nets": nets, "found": res,
+                                                 "adms": [{"sn": k, "ip": v.get("ip"), "at": v.get("at")} for k, v in self.state["sn"].items()]})
+        return "عُثر على %d جهاز في %s" % (len(res), "، ".join(n + ".0/24" for n in nets))
+
+    def self_update(self, c):
+        url = c.get("url") or ""
+        if not url.startswith("https://"):
+            raise RuntimeError("bad url")
+        with urllib.request.urlopen(url, timeout=60) as r:
+            code = r.read()
+        compile(code, "sho3eb-bridge.py", "exec")
+        m = re.search(rb'VERSION = "([\d.]+)"', code)
+        me = os.path.abspath(__file__)
+        open(me + ".new", "wb").write(code)
+        os.replace(me, me + ".bak")
+        os.replace(me + ".new", me)
+        log("updated to", m.group(1).decode() if m else "?", "— restarting")
+        threading.Timer(3, lambda: os.execv(sys.executable, [sys.executable, me] + [a for a in sys.argv[1:] if not a.startswith("--pair")])).start()
+        return "حُدّث إلى الإصدار %s — يعيد التشغيل" % (m.group(1).decode() if m else "")
 
     def adms_cmd(self, d, c):
         sn = (d.get("sn") or "").strip()
@@ -1015,6 +1140,12 @@ class Bridge:
                                                   "adms": self.cfg.get("adms_port") or 0, "unknownSN": [k for k in self.state["sn"] if not self.dev_by_sn(k)][:20]})
 
     def run(self):
+        try:
+            self._lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._lock.bind(("127.0.0.1", 47121))
+        except OSError:
+            log("الوسيط يعمل بالفعل على هذا الجهاز")
+            return
         self.erp.login() if not self.erp.token else None
         if int(self.cfg.get("adms_port") or 0):
             self.adms = ADMS(self, int(self.cfg["adms_port"]))
@@ -1066,8 +1197,77 @@ def setup():
     print("✅ تم الربط. شغّل الآن:  python sho3eb-bridge.py")
 
 
+def install_service():
+    me = os.path.abspath(__file__)
+    import subprocess
+    if os.name == "nt":
+        py = sys.executable
+        pw = os.path.join(os.path.dirname(py), "pythonw.exe")
+        exe = pw if os.path.exists(pw) else py
+        r = subprocess.run(["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", "Sho3eb Bridge",
+                            "/TR", '"%s" "%s"' % (exe, me)], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError("schtasks: " + (r.stderr or r.stdout).strip())
+        subprocess.Popen([exe, me], creationflags=0x00000008 | 0x00000200) if "--service" in sys.argv or "--pair" in " ".join(sys.argv) else None
+        return "سُجّل التشغيل التلقائي مع ويندوز (المهام المجدولة: Sho3eb Bridge)"
+    unit = "[Unit]\nDescription=Sho3eb ERP device bridge\nAfter=network-online.target\n[Service]\nExecStart=%s %s\nWorkingDirectory=%s\nRestart=always\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\n" % (sys.executable, me, os.path.dirname(me))
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and os.path.isdir("/etc/systemd/system"):
+        open("/etc/systemd/system/sho3eb-bridge.service", "w").write(unit)
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+        subprocess.run(["systemctl", "enable", "--now", "sho3eb-bridge"], capture_output=True)
+        if subprocess.run(["systemctl", "is-active", "--quiet", "sho3eb-bridge"]).returncode == 0:
+            return "سُجّلت خدمة systemd: sho3eb-bridge"
+        if "--pair" in " ".join(sys.argv) or "--service" in sys.argv:
+            subprocess.Popen([sys.executable, me], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return "سُجّلت خدمة systemd (تبدأ مع إعادة التشغيل) — والوسيط يعمل الآن في الخلفية"
+    p = os.path.join(os.path.expanduser("~"), ".config", "autostart")
+    os.makedirs(p, exist_ok=True)
+    open(os.path.join(p, "sho3eb-bridge.desktop"), "w").write("[Desktop Entry]\nType=Application\nName=Sho3eb Bridge\nExec=%s %s\n" % (sys.executable, me))
+    if "--pair" in " ".join(sys.argv) or "--service" in sys.argv:
+        subprocess.Popen([sys.executable, me], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "سُجّل التشغيل التلقائي عند الدخول (autostart)"
+
+
+def pair(code):
+    code = code.strip()
+    if not code.startswith("SHB1-"):
+        raise SystemExit("رمز الربط غير صحيح — انسخه كاملًا من «مركز ربط الأجهزة»")
+    raw = code[5:].replace("-", "+").replace("_", "/")
+    raw += "=" * (-len(raw) % 4)
+    j = json.loads(base64.b64decode(raw).decode("utf-8"))
+    cfg = jload(CFG_PATH, {})
+    cfg.update({"company": j["c"], "company_id": j["i"], "username": j["u"], "password": j["p"], "name": j.get("n") or socket.gethostname(),
+                "agent_id": j.get("a") or cfg.get("agent_id"), "adms_port": int(j.get("adms") or 8088), "poll": int(j.get("poll") or 15)})
+    if j.get("s"):
+        cfg["server"] = j["s"]
+    cfg.pop("token", None)
+    jsave(CFG_PATH, cfg)
+    ERP(cfg).login()
+    print("✅ تم ربط الوسيط «%s» بشركة %s" % (cfg["name"], cfg.get("company_name") or cfg["company"]))
+    try:
+        print("✅ " + install_service())
+        print("   يعمل الوسيط الآن في الخلفية ويبدأ تلقائيًا مع تشغيل الجهاز. يمكنك إغلاق هذه النافذة.")
+        return True
+    except Exception as e:
+        print("⚠️ لم يُسجَّل التشغيل التلقائي:", e, "— شغّله يدويًا: python sho3eb-bridge.py")
+        return False
+
+
 if __name__ == "__main__":
+    if "--pair" in sys.argv:
+        i = sys.argv.index("--pair")
+        code = sys.argv[i + 1] if len(sys.argv) > i + 1 else input("الصق رمز الربط: ")
+        if pair(code):
+            sys.exit(0)
+    if "--service" in sys.argv:
+        print(install_service())
+        sys.exit(0)
     if "--setup" in sys.argv or not os.path.exists(CFG_PATH):
+        if not os.path.exists(CFG_PATH) and "--setup" not in sys.argv:
+            c = input("الصق رمز الربط من «مركز ربط الأجهزة» (أو اضغط Enter للإعداد اليدوي): ").strip()
+            if c:
+                pair(c)
+                sys.exit(0)
         setup()
         if "--setup" in sys.argv:
             sys.exit(0)
