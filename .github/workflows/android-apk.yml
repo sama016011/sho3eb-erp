@@ -51,7 +51,7 @@ jobs:
           python3 - <<'PY'
           from PIL import Image, ImageDraw, ImageFont
           f = ImageFont.truetype('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 109)
-          apps = {'rep': '🚗', 'recv': '📥', 'labels': '🏷️', 'me': '🙋', 'erp': '🏢', 'shop': '🛍️'}
+          apps = {'rep': '🚗', 'recv': '📥', 'labels': '🏷️', 'me': '🙋', 'erp': '🏢', 'shop': '🛍️', 'pos': '🛒', 'orders': '🍽️'}
           for k, e in apps.items():
               im = Image.new('RGBA', (200, 200), (0, 0, 0, 0))
               ImageDraw.Draw(im).text((100, 100), e, font=f, embedded_color=True, anchor='mm')
@@ -208,6 +208,8 @@ jobs:
               labels { dimension 'app'; applicationIdSuffix '.labels'; resValue 'string', 'app_name', 'طباعة الاستيكرات'; resValue 'color', 'ic_bg', '#7c3aed'; buildConfigField 'String', 'APP', '"labels"'; buildConfigField 'String', 'COLOR', '"#7c3aed"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               me { dimension 'app'; applicationIdSuffix '.me'; resValue 'string', 'app_name', 'مهامي والتواصل'; resValue 'color', 'ic_bg', '#1d4ed8'; buildConfigField 'String', 'APP', '"me"'; buildConfigField 'String', 'COLOR', '"#1d4ed8"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
               shop { dimension 'app'; applicationIdSuffix '.shop'; resValue 'string', 'app_name', 'المتجر'; resValue 'color', 'ic_bg', '#db2777'; buildConfigField 'String', 'APP', '"shop"'; buildConfigField 'String', 'COLOR', '"#db2777"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
+              pos { dimension 'app'; applicationIdSuffix '.pos'; resValue 'string', 'app_name', 'الكاشير'; resValue 'color', 'ic_bg', '#0891b2'; buildConfigField 'String', 'APP', '"pos"'; buildConfigField 'String', 'COLOR', '"#0891b2"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
+              orders { dimension 'app'; applicationIdSuffix '.orders'; resValue 'string', 'app_name', 'الطلبات والمطبخ'; resValue 'color', 'ic_bg', '#b91c1c'; buildConfigField 'String', 'APP', '"orders"'; buildConfigField 'String', 'COLOR', '"#b91c1c"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false' }
               erp { dimension 'app'; applicationIdSuffix '.erp'; resValue 'string', 'app_name', 'Sho3eb ERP'; resValue 'color', 'ic_bg', '#0f172a'; buildConfigField 'String', 'APP', '""'; buildConfigField 'String', 'COLOR', '"#0f172a"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'true' }
               def shopsF = rootProject.file('shops.json')
               if (shopsF.exists()) { new groovy.json.JsonSlurper().parse(shopsF).each { s -> create('shop_' + s.key) { dimension 'app'; applicationIdSuffix '.shop.' + s.key; resValue 'string', 'app_name', s.name; resValue 'color', 'ic_bg', s.color; buildConfigField 'String', 'APP', '"shop"'; buildConfigField 'String', 'COLOR', '"' + s.color + '"'; buildConfigField 'boolean', 'LIVE_DEFAULT', 'false'; buildConfigField 'String', 'CODE', '"' + s.site + '"' } } }
@@ -282,7 +284,7 @@ jobs:
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fg"/></adaptive-icon>
           SRC_EOF
           # أيقونات كل تطبيق (نفس الأيقونات الظاهرة في إعدادات المنشأة) من مجلد icons/ في المستودع
-          for f in rep recv labels me erp shop; do
+          for f in rep recv labels me erp shop pos orders; do
             if [ -f "icons/$f-fg.png" ]; then
               mkdir -p "$P/app/src/$f/res/drawable-nodpi" "$P/app/src/$f/res/mipmap-anydpi-v26"
               cp "icons/$f-fg.png" "$P/app/src/$f/res/drawable-nodpi/ic_fgp.png"
@@ -1185,7 +1187,7 @@ jobs:
           cd _android
           gradle assembleRelease --no-daemon --console=plain --warning-mode=none
           mkdir -p ../dist
-          for f in rep recv labels me erp shop; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk; done
+          for f in rep recv labels me erp shop pos orders; do cp app/build/outputs/apk/$f/release/app-$f-release.apk ../dist/sho3eb-$f.apk || true; done
           if [ -f shops.json ]; then for k in $(python3 -c "import json;print(' '.join(s['key'] for s in json.load(open('shops.json'))))"); do cp "app/build/outputs/apk/shop_$k/release/app-shop_$k-release.apk" "../dist/sho3eb-shop-$k.apk" || true; done; fi
           ls -la ../dist
       - name: Publish release (android-latest)
