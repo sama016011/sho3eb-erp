@@ -3156,7 +3156,7 @@ begin
   tax := coalesce((select (data->>'v')::numeric from erp_docs where company_id=cid and collection='kv' and id='tax'),0);
   for it in select * from jsonb_array_elements(_o->'items') loop
     select d.id, d.data into p from erp_docs d where d.company_id=cid and d.collection='product' and coalesce(d.data->>'active','true')<>'false' and (
-      d.id=coalesce(it->>'id','~') or (coalesce(it->>'code','')<>'' and d.data->'aggCodes'->>(ch->>'id') = it->>'code') or (coalesce(it->>'sku','')<>'' and d.data->>'sku'=it->>'sku') or d.data->>'name'=coalesce(it->>'name','~') or d.data->>'nameEn'=coalesce(it->>'name','~'))
+      d.id=coalesce(it->>'id','~') or (coalesce(it->>'code','')<>'' and d.data->'aggCodes'->>(ch->>'id') = it->>'code') or (coalesce(it->>'sku','')<>'' and d.data->>'sku'=it->>'sku') or lower(btrim(d.data->>'name'))=lower(btrim(coalesce(it->>'name','~'))) or lower(btrim(d.data->>'nameEn'))=lower(btrim(coalesce(it->>'name','~'))))
       order by (d.id=coalesce(it->>'id','~')) desc, (d.data->'aggCodes'->>(ch->>'id') = it->>'code') desc nulls last limit 1;
     q := least(greatest(coalesce(nullif(it->>'qty','')::numeric,1),1),99);
     nm := coalesce(p.data->>'name', it->>'name', it->>'code', '?');
