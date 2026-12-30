@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.30-GT';
+const BUILD='2026.12.30-GU';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -22320,7 +22320,7 @@ function aggUrl(){const sv=ST.srv||{};return srvBase(sv)+'/rpc/erp_agg_in';}
 async function aggParty(ch){const P=await dbList('party');let p=P.find(x=>x.type=='CUSTOMER'&&x.aggCh==ch.id)||P.find(x=>x.type=='CUSTOMER'&&x.name==ch.name);if(p)return p;const id=await dbPut('party',null,{type:'CUSTOMER',name:ch.name,code:'AG-'+ch.id.toUpperCase(),aggCh:ch.id,payStatus:'آجل',creditDays:14,active:true,balance:0,openBal:0,createdAt:Date.now(),createdBy:(ST.user||{}).username||''});return Object.assign({_id:(id&&id.id)||id,name:ch.name});}
 // ---------- posting the sale on the platform's account (receivable), with the recipe cost and stock movement like the POS
 async function aggPost(o){const C=await aggCfg();const ch=C.channels.find(x=>x.id==(o.agg||{}).ch)||{id:(o.agg||{}).ch||'other',name:(o.agg||{}).chName||'منصة'};const party=await aggParty(ch);ST.cache.product=null;const P=await dbList('product');const PM={};P.forEach(p=>PM[p._id]=p);
- const tax=+ST.tax||0;const incl=(o.agg||{}).incl!==false;const k=incl?1/(1+tax/100):1;const its=(o.items||[]).filter(x=>x.productId&&PM[x.productId]).map(x=>{const p=PM[x.productId];const rc=p.track===false&&typeof posRecipeCost=='function'?posRecipeCost(x.productId):null;return {productId:x.productId,name:x.name,sku:p.sku||'',qty:+x.qty||1,price:r2((+x.price||0)*k),cost:rc!=null?rc:(+p.cost||0),taxable:p.taxable!==false,...(x.note?{note:x.note}:{})};});
+ let BM={};try{((await kvGet('boms',[]))||[]).forEach(b=>{if(b&&b.productId)BM[b.productId]=b;});}catch(e){}const tax=+ST.tax||0;const incl=(o.agg||{}).incl!==false;const k=incl?1/(1+tax/100):1;const its=(o.items||[]).filter(x=>x.productId&&PM[x.productId]).map(x=>{const p=PM[x.productId];let rc=null;try{if(p.track===false&&BM[p._id]&&typeof ktCost=='function')rc=r2(ktCost(BM[p._id],PM).unit);}catch(e){}return {productId:x.productId,name:x.name,sku:p.sku||'',qty:+x.qty||1,price:r2((+x.price||0)*k),cost:rc!=null?rc:(+p.cost||0),taxable:p.taxable!==false,...(x.note?{note:x.note}:{})};});
  const extra=(o.items||[]).filter(x=>!x.productId||!PM[x.productId]).reduce((s,x)=>s+(+x.qty||1)*(+x.price||0),0);if(extra>0){let op=P.find(p=>p.aggOptItem);if(!op){const id=await dbPut('product',null,{name:'إضافات منصات التوصيل',category:'إضافات',mto:true,track:false,price:0,cost:0,taxable:true,kind:'sale',active:true,aggOptItem:true,menu:'hide',web:'hide',sku:'AGGOPT'});op={_id:(id&&id.id)||id,name:'إضافات منصات التوصيل'};}its.push({productId:op._id,name:'إضافات / أصناف غير مربوطة',sku:'AGGOPT',qty:1,price:r2(extra*k),cost:0,taxable:true});}
  const sub=r2(its.reduce((s,x)=>s+x.qty*x.price,0));const vat=r2(its.filter(x=>x.taxable).reduce((s,x)=>s+x.qty*x.price,0)*tax/100);const total=r2(sub+vat);
  const branchId=ch.branch||(C.branch)||ST.posBranch||((await dbList('branch'))[0]||{})._id||'';
@@ -22396,6 +22396,22 @@ try{const gp=NAV.find(x=>x.items.some(i=>i[0]=='tableorders'));if(gp&&!gp.items.
 try{const _csAG=canSee;canSee=function(k){if(k=='aggr')return !ST.isSuper&&(_csAG('pos')||_csAG('kds')||ST.role=='owner'||ST.role=='manager');return _csAG.apply(this,arguments);};}catch(e){}
 // orders board: platform orders show their platform badge
 try{const _ptoAG=PAGES.tableorders;PAGES.tableorders=async function(){const r=await _ptoAG.apply(this,arguments);try{const L=(window._aggL||await dbList('tableorder').catch(()=>[])).filter(o=>o.agg);document.querySelectorAll('#body .card').forEach(cd=>{const o=L.find(x=>cd.textContent.includes(x.no));if(o&&!cd.querySelector('.ag-b')){const h=cd.querySelector('b,h3')||cd;h.insertAdjacentHTML('afterbegin',`<span class="pill ag-b" style="background:#fef3c7;color:#92400e">🛵 ${esc((o.agg||{}).chName||'')}</span> `);const btn=[...cd.querySelectorAll('button')].find(b=>/تحصيل/.test(b.textContent));if(btn)btn.textContent='🛵 تسليم للمندوب';}});}catch(e){}return r;};}catch(e){}
+
+
+/* ===== GU-1: website / app orders of a restaurant reach the kitchen too — confirmed web orders are mirrored to the kitchen screen and
+   the orders board (🌐 الموقع), and the kitchen's statuses flow back to the customer's order (preparing → ready / out), while the
+   invoicing stays in «طلبات الموقع» ===== */
+async function webMirror(force){if(!force&&Date.now()-(window._wmT||0)<20000)return 0;window._wmT=Date.now();try{let W=window._wmW;if(!W||Date.now()-(window._wmWT||0)>300000){W=await kvGet('website',null);window._wmW=W;window._wmWT=Date.now();}if(!W||W.restMode!='menu'||W.webKds===false)return 0;
+ const L=(await dbList('weborder')).filter(o=>['new','confirmed'].includes(o.status)&&!o.kdsNo&&Date.now()-(+o.at||0)<36e5*12);let n=0;for(const o of L){const id='WB-'+String(o.no).replace(/[^A-Za-z0-9_-]/g,'');if((await dbGetMany('tableorder',[id]))[0]){continue;}const now=Date.now();
+  await dbPut('tableorder',id,{no:id,table:('🌐 '+(o.method=='pickup'?'استلام ':'توصيل ')+o.no).slice(0,20),items:(o.items||[]).map(x=>({productId:x.productId,name:x.name,qty:+x.qty||1,price:+x.price||0,note:''})),sub:+o.sub||0,vat:+o.vat||0,total:+o.total||0,note:o.note||'',name:o.name||'',status:'new',tok:'',at:now,log:[{s:'new',at:now,by:'🌐 طلب الموقع'}],agg:{ch:'web',chName:'🌐 الموقع',ext:o.no,phone:o.mobile||'',type:o.method=='pickup'?'pickup':'delivery',payment:o.pay=='cod'?'cash':'prepaid',incl:false,src:'web',wo:o._id}});
+  await dbPut('weborder',o._id,Object.assign(stripMeta(o),{kdsNo:id}));n++;}
+ if(n){try{notifyUser('🌐 طلب جديد من الموقع',n+' طلب أُرسل للمطبخ','tableorders');}catch(e){}}return n;}catch(e){return 0;}}
+const WM_MAP={prep:'preparing',ready:'preparing',served:'shipped'};
+try{const _tsWM=toSet;toSet=async function(id,s,extra){const r=await _tsWM.apply(this,arguments);try{const o=(await dbGetMany('tableorder',[id]))[0];if(o&&o.agg&&o.agg.ch=='web'&&o.agg.wo){const w=(await dbGetMany('weborder',[o.agg.wo]))[0];const ns=s=='paid'?'shipped':s=='cancelled'?null:WM_MAP[s];if(w&&ns&&w.status!=ns&&!['delivered','cancelled','shipped'].includes(w.status)){await dbPut('weborder',o.agg.wo,Object.assign(stripMeta(w),{status:ns,log:(w.log||[]).concat([{s:ns,at:Date.now(),by:'👨‍🍳 المطبخ'}])}));}}}catch(e){}return r;};}catch(e){}
+try{const _tpWM=toPay;toPay=async function(id){const o=(await dbList('tableorder')).find(x=>x._id==id);if(!o||!o.agg||o.agg.ch!='web')return _tpWM.apply(this,arguments);if(!confirm((o.agg.type=='pickup'?'تسليم طلب الموقع للعميل':'تسليم طلب الموقع لمندوب التوصيل')+' '+o.agg.ext+'؟ (الفوترة والتحصيل من «طلبات الموقع»)'))return;await toSet(id,'paid',{paidAt:Date.now(),handed:true});toast('📦 سُلّم طلب الموقع '+o.agg.ext+' — أكمل التسليم والفوترة من «طلبات الموقع»');if(ST.page=='aggr')PAGES.aggr();else PAGES.tableorders();};}catch(e){}
+try{const _klWM=kdsLoad;kdsLoad=async function(){try{await webMirror();}catch(e){}return _klWM.apply(this,arguments);};}catch(e){}
+try{const _ptWM=PAGES.tableorders;PAGES.tableorders=async function(){try{await webMirror();}catch(e){}return _ptWM.apply(this,arguments);};}catch(e){}
+try{const _paWM=PAGES.aggr;PAGES.aggr=async function(){try{await webMirror();}catch(e){}return _paWM.apply(this,arguments);};}catch(e){}
 
 </script>
 </body>
