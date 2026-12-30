@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.30-HC';
+const BUILD='2026.12.30-HD';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -22834,6 +22834,17 @@ async function plmPrev(){const f=document.getElementById('plm_prev');if(!f)retur
 async function plmSave(){const d=Object.assign({},PLM);delete d._w;delete d._mc;delete d._bc;await kvSet('plxtpl',d);}
 // route the price list's print button: restaurants/cafés get the menu designs (the dialog when printing directly, the saved design for PDF / WhatsApp)
 try{const _pxpHC=plxPrint;window.plxPrintTable=_pxpHC;plxPrint=async function(){if(!(await plmIsRest()))return _pxpHC.apply(this,arguments);if(window._printCapture)return plmRender();return plmDlg();};}catch(e){}
+
+
+/* ===== HD-1: kitchen preparations stay out of the price list — items that are ingredients of a recipe (sauces, marinated meat,
+   bread made in-house, cooked rice…) or marked as preparations, with no selling price, are internal and are not sold, so they no
+   longer appear in the price list with a zero price (nor in its print / PDF / menu designs). A switch shows them when needed;
+   a preparation that also has a selling price stays in the list ===== */
+window._plxIngr=new Set();
+try{const _pdlHD=pdLoad;pdLoad=async function(){const r=await _pdlHD.apply(this,arguments);try{const B=(await kvGet('boms',[]).catch(()=>[]))||[];const S=new Set();B.forEach(b=>(b.items||b.lines||[]).forEach(l=>{const id=l.productId||l.pid||l.id;if(id)S.add(id);}));window._plxIngr=S;}catch(e){}return r;};}catch(e){}
+function plxIsPrep(p){return !!(p&&(p.aggOptItem||p.modAuto||window._plxIngr.has(p._id)||/تحضير/.test(p.material||'')||p.kind=='prep'));}
+try{const _pxrHD=plxRows;plxRows=function(){const R=_pxrHD.apply(this,arguments);const hid=R.filter(r=>plxIsPrep(r.p)&&!(r.has&&r.net>0));window._plxPrepN=hid.length;return PLX.showPrep?R:R.filter(r=>!hid.includes(r));};}catch(e){}
+try{const _pxdHD=plxDraw;plxDraw=function(){const r=_pxdHD.apply(this,arguments);try{const el=$('#plx_body');const n=window._plxPrepN||0;if(el&&n&&!el.querySelector('.plx-prep'))el.insertAdjacentHTML('afterbegin',`<div class="plx-prep muted" style="font-size:12px;margin-bottom:6px;display:flex;gap:8px;align-items:center">🍳 ${PLX.showPrep?'تظهر':'أُخفيت'} ${n} من تحضيرات المطبخ الداخلية (مكونات الوصفات بلا سعر بيع) <button class="btn o s" onclick="PLX.showPrep=!PLX.showPrep;plxDraw()">${PLX.showPrep?'إخفاؤها':'إظهارها'}</button></div>`);}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
