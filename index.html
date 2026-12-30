@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.30-HE';
+const BUILD='2026.12.30-HF';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -4252,7 +4252,7 @@ function glEntries(G){const E=[];const pm={};G.prods.forEach(p=>pm[p._id]=p);con
  G.jes.forEach(j=>{if(j.status!='confirmed')return;add({id:j._id,date:+j.date||0,src:'JE',ref:j.no||'',memo:j.memo||'قيد يومية',doc:j._id,cc:j.cc||'',lines:(j.lines||[]).map(l=>({a:l.a,dr:+l.dr||0,cr:+l.cr||0,party:l.party||'',pt:l.party?ptOf(l.party):'',memo:l.memo||'',cc:l.cc||''}))});});
  // 6) استحقاق الرواتب الشهرية (اختياري)
  if(G.opts.payroll&&G.opts.payFrom&&window._hr&&typeof hrPayroll=='function'){const [py,pmo]=G.opts.payFrom.split('-').map(Number);const td=new Date(today()*86400000);const E2=(window._hr.emp||[]).filter(e=>e.status!='ended'&&e.active!==false);
-  for(let y=py,mo=pmo-1;y<td.getUTCFullYear()||(y==td.getUTCFullYear()&&mo<td.getUTCMonth());mo++,(mo>11&&(mo=0,y++))){let tot=0;E2.forEach(e=>{try{const p=hrPayroll(e,y,mo);tot+=(p.gross||0)-((p.viol||0)+(p.absentDeduct||0)+(p.lateDeduct||0)+(p.earlyDeduct||0));}catch(x){}});tot=r2(tot);
+  const lastDay=new Date(Date.UTC(td.getUTCFullYear(),td.getUTCMonth()+1,0)).getUTCDate()==td.getUTCDate();for(let y=py,mo=pmo-1;y<td.getUTCFullYear()||(y==td.getUTCFullYear()&&(mo<td.getUTCMonth()||(lastDay&&mo==td.getUTCMonth())));mo++,(mo>11&&(mo=0,y++))){let tot=0;E2.forEach(e=>{try{const p=hrPayroll(e,y,mo);tot+=(p.gross||0)-((p.viol||0)+(p.absentDeduct||0)+(p.lateDeduct||0)+(p.earlyDeduct||0));}catch(x){}});tot=r2(tot);
    if(tot>0)add({id:'PR-'+y+'-'+(mo+1),date:Math.floor(Date.UTC(y,mo+1,0)/86400000),src:'PAYROLL',ref:y+'-'+String(mo+1).padStart(2,'0'),memo:'استحقاق رواتب شهر '+(mo+1)+'/'+y,lines:[{a:M('SAL'),dr:tot},{a:M('SAL_PAY'),cr:tot}]});}}
  // 7) الرصيد الافتتاحي للمخزون = قيمة المخزون الحالية بالتكلفة − صافي الحركات المسجّلة
  const invNow=r2(G.prods.reduce((s,p)=>s+((p.track===false||p.kind=='service')?0:Math.max(0,+p.stock||0)*(+p.cost||0)),0));const plug=r2(invNow-invNet);
@@ -12257,7 +12257,7 @@ const chTag=(c,p,inv)=>{const v=pctCh(c,p);const good=inv?v<0:v>0;return `<span 
 PAGES.salesexec=async function(){page('📊 التقرير التنفيذي للمبيعات','','<div class="muted">⏳ تحليل البيانات…</div>');
  const [invs,prods,parties,bs,areas,web,vouch,tg]=await Promise.all([dbList('invoice'),dbList('product'),dbList('party'),dbList('branch'),dbList('salesarea').catch(()=>[]),dbList('weborder').catch(()=>[]),dbList('voucher').catch(()=>[]),kvGet('salestargets',null).catch(()=>null)]);
  const pm={},party={},area={};prods.forEach(p=>pm[p._id]=p);parties.forEach(p=>party[p._id]=p);areas.forEach(a=>area[a._id]=a.name);ST.cache.branch=bs;window._branches=bs;
- const webInInv=new Set(invs.map(i=>i.webNo||((i.source||'').match(/^W-\d+/)||[])[0]).filter(Boolean));const D={invs,pm,party,area,web,webInInv};window._sxD=D;window._sxTg=tg||{};
+ const webInInv=new Set(invs.map(i=>i.webNo||i.webOrder||((i.source||'').match(/^W-\d+/)||[])[0]).filter(Boolean));const D={invs,pm,party,area,web,webInInv};window._sxD=D;window._sxTg=tg||{};
  const [a,b]=sxRange();const [pa,pb]=sxCmpRange(a,b);const F=sxFacts(a,b,D),PF=sxFacts(pa,pb,D);const T=sxTot(F),PT=sxTot(PF);
  const mk=new Date(a*864e5).toISOString().slice(0,7);const TG=(tg||{})[mk]||{};const tgTotal=+TG.total||0;const days=b-a+1;const monthDays=new Date(Date.UTC(+mk.slice(0,4),+mk.slice(5,7),0)).getUTCDate();const tgPro=tgTotal&&(SXR.per=='month')?tgTotal*Math.min(1,days/monthDays):tgTotal;const ach=tgPro?T.net/tgPro*100:null;
  // أبعاد
@@ -22427,7 +22427,7 @@ function mgRange(){const t=today();const d=new Date(t*864e5);const y=d.getUTCFul
  if(p=='today')return [t,t];if(p=='7')return [t-6,t];if(p=='30')return [t-29,t];if(p=='month')return [D(Date.UTC(y,mo,1)),t];if(p=='lmonth')return [D(Date.UTC(y,mo-1,1)),D(Date.UTC(y,mo,1))-1];if(p=='quarter'){const q=Math.floor(mo/3)*3;return [D(Date.UTC(y,q,1)),t];}if(p=='year')return [D(Date.UTC(y,0,1)),t];return [dnum(MGV.from)||t-29,dnum(MGV.to)||t];}
 async function mgData(){if(window._mgD&&Date.now()-window._mgD.at<60000)return window._mgD;const [invs,prods,parties,bs,areas,web,boms]=await Promise.all([dbList('invoice'),dbList('product'),dbList('party'),dbList('branch'),dbList('salesarea').catch(()=>[]),dbList('weborder').catch(()=>[]),kvGet('boms',[]).catch(()=>[])]);
  try{if(!window._usersAll)window._usersAll=(await rpc('erp_users_list',{_token:ST.token}))||[];}catch(e){}const pm={},party={},area={},BM={};prods.forEach(p=>pm[p._id]=p);parties.forEach(p=>party[p._id]=p);areas.forEach(a=>area[a._id]=a.name);(boms||[]).forEach(b=>{if(b&&b.productId)BM[b.productId]=b;});ST.cache.branch=bs;window._branches=bs;
- const webInInv=new Set(invs.map(i=>i.webNo||((i.source||'').match(/^W-\d+/)||[])[0]).filter(Boolean));const rc={};const rcost=pid=>{if(rc[pid]!=null)return rc[pid];let v=0;try{if(BM[pid])v=ktCost(BM[pid],pm).unit||0;}catch(e){}return rc[pid]=v;};
+ const webInInv=new Set(invs.map(i=>i.webNo||i.webOrder||((i.source||'').match(/^W-\d+/)||[])[0]).filter(Boolean));const rc={};const rcost=pid=>{if(rc[pid]!=null)return rc[pid];let v=0;try{if(BM[pid])v=ktCost(BM[pid],pm).unit||0;}catch(e){}return rc[pid]=v;};
  window._mgD={at:Date.now(),D:{invs,pm,party,area,web,webInInv},bs,pm,party,rcost};return window._mgD;}
 function mgFacts(G){const [a,b]=mgRange();const F=sxFacts(a,b,G.D);const pRep={};Object.values(G.party).forEach(p=>{if(p.salesRep)pRep[p._id]=p.salesRep;});
  return F.filter(f=>{const c=f.ch;if(MGV.ch=='pos'&&c!='pos')return false;if(MGV.ch=='web'&&c!='web')return false;if(MGV.ch=='cust'&&(c=='pos'||c=='web'))return false;if(!MGV.ret&&f.s<0)return false;return true;}).map(f=>{const p=G.pm[f.pid]||{};
@@ -22537,7 +22537,7 @@ async function ihCustHtml(){const q=normMob(IHV.q)||(IHV.q||'').trim();let body=
   <div class="card" style="overflow:auto"><table><tr><th>التاريخ</th><th>العملية</th><th>القيمة</th><th>الحالة</th></tr>${last.slice(0,100).map(x=>`<tr><td>${new Date(x.d).toLocaleDateString(LOC())}</td><td>${esc(x.t)}</td><td>${m(x.v)}</td><td>${esc(x.s||'')}</td></tr>`).join('')}</table></div>`;}
  return `<div class="card"><div class="bar"><input placeholder="📱 جوال العميل أو اسمه" value="${esc(IHV.q)}" style="flex:1" onchange="IHV.q=this.value;PAGES.intehub()"><button class="btn g" onclick="IHV.q=this.previousElementSibling.value;PAGES.intehub()">🔍 بحث</button><button class="btn o" onclick="custLinkWeb().then(()=>PAGES.intehub())">🔗 ربط عملاء الموقع بالحسابات</button></div><div class="muted" style="font-size:12px;margin-top:4px">ملف موحّد للعميل بالجوال: فواتيره ومشترياته من الكاشير والموقع والتطبيق ومنصات التوصيل ورصيده.</div></div>${body}`;}
 // web orders invoiced later carry the customer's account automatically
-try{const _dpIH=dbPut;dbPut=async function(c,id,d){try{if(c=='invoice'&&d&&!d.party&&(d.webNo||(d.source&&/^W-/.test(d.source)))&&(await clcLoad()).on&&CLC.invoice&&(d.webNo||(d.source&&/^W-/.test(d.source)))){const no=d.webNo||String(d.source).match(/^W-\d+/)[0];const o=(await dbList('weborder')).find(x=>x.no==no);const m=o&&normMob(o.mobile);if(m){const wc=(await dbGetMany('webcust',[m]))[0];let pid=wc&&wc.partyId;if(!pid){const r=await custLinkWeb(true);const w2=(await dbGetMany('webcust',[m]))[0];pid=w2&&w2.partyId;}if(pid){const p=(await dbGetMany('party',[pid]))[0];d.party=pid;d.partyName=(p&&p.name)||d.partyName||'';}}}}catch(e){}return _dpIH.apply(this,arguments);};}catch(e){}
+try{const _dpIH=dbPut;dbPut=async function(c,id,d){try{if(c=='invoice'&&d&&!d.party&&(d.webNo||d.webOrder||(d.source&&/^W-/.test(d.source)))&&(await clcLoad()).on&&CLC.invoice&&(d.webNo||d.webOrder||(d.source&&/^W-/.test(d.source)))){const no=d.webNo||d.webOrder||String(d.source).match(/^W-\d+/)[0];const o=(await dbList('weborder')).find(x=>x.no==no);const m=o&&normMob(o.mobile);if(m){const wc=(await dbGetMany('webcust',[m]))[0];let pid=wc&&wc.partyId;if(!pid){const r=await custLinkWeb(true);const w2=(await dbGetMany('webcust',[m]))[0];pid=w2&&w2.partyId;}if(pid){const p=(await dbGetMany('party',[pid]))[0];d.party=pid;d.partyName=(p&&p.name)||d.partyName||'';}}}}catch(e){}return _dpIH.apply(this,arguments);};}catch(e){}
 try{const g=NAV.find(x=>x.items.some(i=>i[0]=='devcenter'));if(g&&!g.items.some(i=>i[0]=='intehub')){const i=g.items.findIndex(x=>x[0]=='devcenter');g.items.splice(i,0,['intehub','مركز التكامل','🔗']);}}catch(e){}
 
 
@@ -22901,6 +22901,62 @@ function bgPrint(){const {R,C}=bgRows();printDoc('الموازنة التقدي�
 try{AI_TOOLS.budget_summary={l:'الموازنة التقديرية',d:'يعيد ملخص الموازنة التقديرية لسنة (year، افتراضيًا السنة القادمة): الإيرادات والتكلفة ومجمل الربح والمصروفات وصافي الربح المتوقع ومبيعات التعادل والافتراضات.',s:S_({year:str('YYYY')}),p:()=>canSee('glreports')||ST.role=='owner'||ST.role=='manager'?true:'لا تملك صلاحية',f:async a=>{const y=+a.year||new Date().getUTCFullYear()+1;await bgLoad(y);const C=bgCalc();return {year:y,status:BGV.B.status,revenue:bgR(C.T.rev),cogs:bgR(C.T.cogs),gross:bgR(C.T.gross),expenses:bgR(C.T.opex),salaries:bgR(C.T.sal),netProfit:bgR(C.T.net),breakEven:bgR(C.T.be),assumptions:BGV.B.asm};}};}catch(e){}
 try{const g=NAV.find(x=>x.items.some(i=>i[0]=='glreports'));if(g&&!g.items.some(i=>i[0]=='budget')){const i=g.items.findIndex(x=>x[0]=='glreports');g.items.splice(i+1,0,['budget','الموازنة التقديرية','📅']);}}catch(e){}
 try{const _csBG=canSee;canSee=function(k){if(k=='budget')return _csBG('glreports')||ST.role=='owner'||ST.role=='manager';return _csBG.apply(this,arguments);};}catch(e){}
+
+
+/* ===== HF-1: each company type sees the add-ons that fit it — restaurant tools (QR table orders, reservations, delivery platforms,
+   kitchen screen, menu engineering, POS margin) follow the activity profile (tables / delivery / kitchen / recipes / POS / website);
+   general tools (integration center, budget, staffing vs workload, customer 360, customer profit) stay for every type; a page
+   with existing data stays visible ===== */
+function bfOn(f){const c=window._bizClass;if(!c||!c.kind||c.kind=='comprehensive'||c.mode=='full')return true;try{const P=bcProfile(c);return f.split('|').some(x=>!!P.f[x]);}catch(e){return true;}}
+const BF_PAGES={tableorders:'tables|menu',resv:'tables|menu',aggr:'delivery|menu',kds:'kds',menueng:'recipes',posprofit:'pos',webprofit:'web'};
+try{const _csHF=canSee;canSee=function(k){const r=_csHF.apply(this,arguments);if(!r||ST.isSuper)return r;const f=BF_PAGES[k];if(!f||ST.appMode)return r;if(bfOn(f))return true;return !!(window._bfData&&window._bfData[k]);};}catch(e){}
+// pages that already hold data stay visible even if the profile does not list the feature
+setTimeout(async()=>{try{if(!ST.user||ST.isSuper)return;const [TO,RV]=await Promise.all([dbList('tableorder').catch(()=>[]),dbList('resv').catch(()=>[])]);window._bfData={tableorders:TO.some(o=>!o.agg),resv:RV.length>0,aggr:TO.some(o=>o.agg&&o.agg.ch!='web')};navRefresh&&navRefresh();}catch(e){}},6000);
+
+/* ===== HF-2: website orders → accounts automatically — when a website / app order is delivered (or handed over, for restaurant
+   website mode) a confirmed sales invoice is created for the customer's account (linked by mobile), with the stock effect, shipping
+   fee, VAT and the payment (paid online / collected → cash or card; otherwise receivable), once per order. Setting in company
+   settings (auto on delivery / manual). The web channel is recognised in sales, profit and customer reports. ===== */
+let WAP=null;async function wapCfg(){if(WAP)return WAP;WAP=Object.assign({mode:'delivered'},(await kvGet('webacc',null).catch(()=>null))||{});return WAP;}
+function woIsInv(i,no){return i&&(i.webOrder==no||i.webNo==no||(i.source&&String(i.source).startsWith(no)));}
+async function woAutoPost(silent){try{const C=await wapCfg();if(C.mode!='delivered'||!ST.user||ST.isSuper)return 0;if(!(ST.role=='owner'||ST.role=='manager'||canSee('weborders')))return 0;
+ const [W,I,ws]=await Promise.all([dbList('weborder').catch(()=>[]),dbList('invoice'),kvGet('website',null).catch(()=>null)]);const rest=ws&&ws.restMode=='menu';const okSt=rest?['delivered','shipped']:['delivered'];
+ const todo=W.filter(o=>okSt.includes(o.status)&&!o.invId&&!I.some(i=>woIsInv(i,o.no)));if(!todo.length)return 0;const prods=await dbList('product');const parts=await dbList('party');let n=0;
+ for(const o of todo){try{const mob=normMob(o.mobile);let p=parts.find(x=>x.type!='SUPPLIER'&&mob&&normMob(x.mobile||x.phone)==mob);
+  if(!p){const id=await dbPut('party',null,{name:o.name||'عميل الموقع',type:'CUSTOMER',mobile:mob,phone:mob,email:o.email||'',ptype:'عميل الموقع',source:'web',payStatus:'نقدي',openBal:0,balance:0,active:true,createdAt:Date.now(),createdBy:'🌐 الموقع'});p={_id:(id&&id.id)||id,name:o.name};parts.push(Object.assign({type:'CUSTOMER',mobile:mob},p));}
+  const items=(o.items||[]).filter(x=>x.productId).map(x=>{const pr=prods.find(z=>z._id==x.productId)||{};return {productId:x.productId,name:x.name||pr.name,sku:x.sku||pr.sku||'',qty:+x.qty||0,price:+x.price||0,lp:+x.price||0,dt:'v',dv:0,ldisc:0,cost:+pr.cost||0,taxable:x.taxable!==false};});
+  const sub=items.reduce((s,x)=>s+x.qty*x.price,0);const tot=+o.total||0;const online=o.pay&&o.pay!='cod';const paid=(o.paid||o.paidOnline||o.payStatus=='paid')?tot:0;const no=await nextNo('SALE','');
+  const inv={no,type:'SALE',date:today(),branchId:docDefWh('SALE'),party:p._id,partyName:p.name,items,subtotal:+sub.toFixed(2),discount:+o.disc||0,fees:o.shipFee?[{name:'رسوم توصيل',amount:+o.shipFee,taxable:true}]:[],feesTotal:+o.shipFee||0,tax:+o.vat||0,total:tot,paid,method:paid?(online?'CARD':'CASH'):'CREDIT',status:'confirmed',srcMode:'WEB',webOrder:o.no,webNo:o.no,channel:'web',note:'طلب الموقع '+o.no+' — ترحيل تلقائي عند التسليم',log:[{a:'ترحيل تلقائي',by:'🌐 الموقع',t:Date.now()}],att:[],createdAt:Date.now(),createdBy:'🌐 الموقع',updatedAt:Date.now(),updatedBy:'🌐 الموقع'};
+  const r=await dbPut('invoice',null,inv);const id=(r&&r.id)||r;inv._id=id;try{await docEffect(inv,1,'confirmed');}catch(e){}
+  const d=stripMeta(o);d.invId=id;d.invNo=no;d.log=(d.log||[]).concat([{s:'invoiced',at:Date.now(),by:'🧾 الحسابات'}]);await dbPut('weborder',o._id||o.no,d);n++;}catch(e){console.warn('woAutoPost',o.no,e);}}
+ try{glInvalidate();}catch(e){}if(n&&!silent)toast('🧾 رُحّل '+n+' طلب من الموقع إلى الحسابات كفواتير بيع');return n;}catch(e){return 0;}}
+try{['weborders','intehub','glreports','tableorders'].forEach(k=>{const f=PAGES[k];if(f)PAGES[k]=async function(){woAutoPost();return f.apply(this,arguments);};});setInterval(()=>{if(!document.hidden)woAutoPost(true);},10*6e4);setTimeout(()=>woAutoPost(true),20000);}catch(e){}
+// recognise «webOrder» invoices as the web channel everywhere
+try{const _sxcHF=sxChan;sxChan=function(i){if(i&&i.webOrder&&i.type!='POS'&&i.type!='POSRETURN')return 'web';return _sxcHF.apply(this,arguments);};}catch(e){}
+
+/* ===== HF-3: sales reps' cash goes to their own custody — cash collected by a sales rep (receipt vouchers, cash sales from the rep
+   app) is booked to the cash custody account linked to that user instead of the main treasury, until handed over; the integration
+   center shows each rep's custody balance and reps without a custody account ===== */
+function repCustody(u){u=u||(ST.user||{}).username;const C=((window._GL&&window._GL.cash)||[]);return C.find(c=>c.kind=='CUSTODY'&&c.active!==false&&c.holderUser==u)||null;}
+function repLike(){return ST.appMode=='rep'||ST.role=='rep'||ST.role=='sales'||!!(ST.user&&(ST.user.isRep||ST.user.rep));}
+try{const _dpHF=dbPut;dbPut=async function(c,id,d){try{if(d&&!id&&repLike()&&(c=='voucher'||c=='invoice')){if(!window._GL)await glLoad();const cu=repCustody();if(cu){const cur=d.cashAcct&&cashById(d.cashAcct);if(c=='voucher'&&d.kind=='RECEIPT'&&d.method=='CASH'&&(!cur||['MAIN','BRANCH'].includes(cur.kind))){d.cashAcct=cu._id;d.repCustody=1;}
+ if(c=='invoice'&&['SALE','SRETURN'].includes(d.type)&&(d.method=='CASH'||!d.method)&&(+d.paid||0)>0&&!d.cashAcct){d.cashAcct=cu._id;d.repCustody=1;}}}}catch(e){}return _dpHF.apply(this,arguments);};}catch(e){}
+
+// integration center: website accounting + sales reps + company type
+try{const _ihHF=ihChecks;ihChecks=async function(){const R=await _ihHF.apply(this,arguments);try{const C=await wapCfg();const [W,I]=await Promise.all([dbList('weborder').catch(()=>[]),dbList('invoice')]);const ws=await kvGet('website',null).catch(()=>null);const ok=(ws&&ws.restMode=='menu')?['delivered','shipped']:['delivered'];const un=W.filter(o=>ok.includes(o.status)&&!o.invId&&!I.some(i=>woIsInv(i,o.no)));
+ if(W.length)R.push({grp:'🧮 الربط المحاسبي',ok:un.length?0:1,title:un.length?un.length+' طلب موقع مُسلّم بلا فاتورة بيع (إيراده غير مسجل)':'كل طلبات الموقع المسلّمة مُرحّلة كفواتير بيع',detail:C.mode=='delivered'?'الترحيل التلقائي عند التسليم مفعّل':'الترحيل يدوي — فعّل التلقائي من إعدادات المنشأة',fix:un.length?'woAutoPost().then(()=>PAGES.intehub())':"go('weborders')",fixLabel:un.length?'ترحيل الآن':'الطلبات'});
+ const G=await glLoad();const ao=G.opts||{};R.push({grp:'🧮 الربط المحاسبي',ok:ao.payroll?1:0,title:ao.payroll?'الرواتب مربوطة بالحسابات (استحقاق شهري)':'الرواتب غير مربوطة بالحسابات — قائمة الدخل بلا رواتب',detail:ao.payroll?'منذ '+(ao.payFrom||''):'فعّل «استحقاق الرواتب الشهرية» من إعدادات الحسابات',fix:"go('coa')",fixLabel:'الإعدادات'});
+ const exp=(G.entries||[]).some(e=>e.lines.some(l=>String(l.a).startsWith('6')&&l.dr>0&&e.src!='PAYROLL'));R.push({grp:'🧮 الربط المحاسبي',ok:exp?1:2,title:exp?'المصروفات التشغيلية مسجلة':'لا توجد مصروفات تشغيلية مسجلة (إيجار، كهرباء، صيانة…)',detail:'سجّلها بسندات صرف على حساباتها لتظهر قائمة الدخل الحقيقية',fix:"go('payments')",fixLabel:'سند صرف'});
+ const rcv=I.filter(i=>i.type=='RECEIVE'&&invConfirmed(i)&&!I.some(p=>p.type=='PURCHASE'&&(p.source==i._id||(p.source||'').includes(i.no))));if(rcv.length)R.push({grp:'🧮 الربط المحاسبي',ok:2,title:rcv.length+' سند استلام بلا فاتورة شراء ('+m(rcv.reduce((s,i)=>s+(+i.total||0),0))+')',detail:rcv.slice(0,4).map(i=>i.no).join('، ')+' — البضاعة دخلت المخزون ولم يُسجل المستحق للمورد',fix:"go('purchases')",fixLabel:'المشتريات'});
+ if(bfOn('reps')){const reps=(window._users||window._commUsers||[]).filter(u=>u.role=='rep'||u.role=='sales'||u.isRep);const cus=(G.cash||[]).filter(c=>c.kind=='CUSTODY'&&c.active!==false);const no=reps.filter(u=>!cus.some(c=>c.holderUser==u.username));const big=cus.map(c=>({c,b:cashBal(c.code,today())})).filter(x=>x.b>(+x.c.limit||5000));
+  if(reps.length)R.push({grp:'🚗 المناديب',ok:no.length?2:1,title:no.length?no.length+' مندوب بلا عهدة نقدية — تحصيلاته تذهب للخزينة الرئيسية مباشرة':'لكل مندوب عهدة نقدية مربوطة',detail:no.map(u=>u.name||u.username).slice(0,5).join('، '),fix:"go('treasury')",fixLabel:'الخزائن والعهد'});
+  if(big.length)R.push({grp:'🚗 المناديب',ok:2,title:big.length+' عهدة تجاوزت سقفها ولم تُورَّد',detail:big.map(x=>x.c.name+' '+m(x.b)).join('، '),fix:"go('treasury')",fixLabel:'توريد'});}
+ const bc=window._bizClass;if(bc&&bc.kind)R.unshift({grp:'🏷️ نوع المنشأة',ok:1,title:bcSummary(bc),detail:'تظهر الأقسام والأدوات المناسبة لهذا النشاط تلقائيًا',fix:"go('settings')",fixLabel:'تغيير'});}catch(e){console.warn(e);}return R;};}catch(e){}
+
+// company settings card: website orders → accounts
+try{const L=SET_MAP.co;if(!L.includes('wap_card'))L.splice(L.indexOf('clc_card')+1,0,'wap_card');}catch(e){}
+try{const _stHF=PAGES.settings;PAGES.settings=async function(){const r=await _stHF.apply(this,arguments);try{if(document.getElementById('wap_card')||!(ST.role=='owner'||ST.role=='manager'))return r;const anchor=document.getElementById('clc_card');if(!anchor)return r;WAP=null;const C=await wapCfg();
+ anchor.insertAdjacentHTML('afterend',`<div class="card" id="wap_card"><b>🧾 ترحيل طلبات الموقع والتطبيق إلى الحسابات</b><div class="muted" style="font-size:12px;margin:4px 0">عند تسليم الطلب تُنشأ فاتورة بيع مؤكدة على حساب العميل (بالجوال) مع خصم المخزون والضريبة ورسوم التوصيل والدفع (مدفوع إلكترونيًا أو محصّل ← بطاقة/نقدي، وإلا ذمة على العميل)، مرة واحدة لكل طلب، فيظهر إيراد الموقع في قائمة الدخل.</div><div class="bar"><select id="wap_mode" style="width:auto"><option value="delivered" ${C.mode=='delivered'?'selected':''}>تلقائي عند التسليم (موصى به)</option><option value="manual" ${C.mode!='delivered'?'selected':''}>يدوي من شاشة الطلب</option></select><button class="btn g" onclick="kvSet('webacc',{mode:$('#wap_mode').value}).then(()=>{WAP=null;toast('✅ تم الحفظ');woAutoPost()})">💾 حفظ</button></div></div>`);}catch(e){}return r;};}catch(e){}
 
 </script>
 </body>
