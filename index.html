@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.30-HG';
+const BUILD='2026.12.30-HH';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -12040,9 +12040,9 @@ setTimeout(lblBootAuto,2500);document.addEventListener('visibilitychange',()=>{i
 // ---------- 8) لوحة المشرف العام: تبويبات + الدعم الفني + بوابة الرسائل + حذف البيانات ----------
 let SXT='companies';
 const _screenSuperDI=screenSuper;screenSuper=function(){const r=_screenSuperDI.apply(this,arguments);setTimeout(sxTabs,30);try{const root=document.querySelector('#root>div');if(root&&!root._sxo){root._sxo=1;new MutationObserver(()=>{clearTimeout(window._sxT);window._sxT=setTimeout(sxTabs,60);}).observe(root,{childList:true});}}catch(e){}return r;};
-function sxClass(c){if(c.id=='sc_list'||/إنشاء شركة جديدة/.test((c.querySelector('b')||{}).textContent||''))return 'companies';if(c.id=='sv_list')return 'servers';if(c.id=='sp_super'||c.id=='sp_acc')return 'support';if(c.id=='sx_msg')return 'msg';if(c.id=='sx_purge')return 'purge';return 'settings';}
-function sxTabs(){const root=document.querySelector('#root>div');if(!root)return;if(!document.getElementById('sx_msg'))root.insertAdjacentHTML('beforeend',sxMsgCard());if(!document.getElementById('sx_purge'))root.insertAdjacentHTML('beforeend',sxPurgeCard());
- const cards=[...root.children].filter(c=>c.classList.contains('card'));const T=[['companies','🏢 الشركات'],['servers','🖥️ السيرفرات'],['support','🛟 الدعم الفني'],['msg','📨 بوابة الرسائل'],['purge','🧹 حذف بيانات شركة'],['settings','⚙️ الإعدادات والهوية']];
+function sxClass(c){if(c.id=='sc_list'||/إنشاء شركة جديدة/.test((c.querySelector('b')||{}).textContent||''))return 'companies';if(c.id=='sv_list')return 'servers';if(c.id=='sp_super'||c.id=='sp_acc')return 'support';if(c.id=='sx_msg')return 'msg';if(c.id=='sx_purge')return 'purge';if(c.id=='zx_card')return 'files';return 'settings';}
+function sxTabs(){const root=document.querySelector('#root>div');if(!root)return;if(!document.getElementById('sx_msg'))root.insertAdjacentHTML('beforeend',sxMsgCard());if(!document.getElementById('sx_purge'))root.insertAdjacentHTML('beforeend',sxPurgeCard());if(!document.getElementById('zx_card')&&typeof zxCardHtml=='function')root.insertAdjacentHTML('beforeend',zxCardHtml());
+ const cards=[...root.children].filter(c=>c.classList.contains('card'));const T=[['companies','🏢 الشركات'],['servers','🖥️ السيرفرات'],['support','🛟 الدعم الفني'],['msg','📨 بوابة الرسائل'],['files','📦 المرفقات وصور الأصناف'],['purge','🧹 حذف بيانات شركة'],['settings','⚙️ الإعدادات والهوية']];
  let bar=document.getElementById('sx_tabs');if(!bar){bar=document.createElement('div');bar.id='sx_tabs';bar.className='chips';bar.style.margin='10px 0';root.insertBefore(bar,cards[0]||null);}
  const cnt=document.querySelector('#sp_super .pill');bar.innerHTML=T.map(([k,l])=>`<button class="${SXT==k?'on':''}" onclick="SXT='${k}';sxTabs()">${l}${k=='support'&&window._spOpenN?` <span class="pill" style="background:#dc2626;color:#fff">${window._spOpenN}</span>`:''}</button>`).join('');
  cards.forEach(c=>{c.style.display=sxClass(c)==SXT?'':'none';});if(SXT=='msg')sxMsgLoad();if(SXT=='purge')sxPurgeFill();}
@@ -23005,7 +23005,7 @@ async function zxRun(){const c=zxCo();if(!c)return toast('اختر الشركة'
     put(fold,zxFill(ZX.attPat||'{type} {no}',map),zxExt(f.data,f.name),b64,{type:map.type,no:map.no,party,supref:map.supref,date:map.date,total:map.total,orig:f.name||''});});});}
  if(!idx.length)return say('لا توجد ملفات مطابقة للاختيار');if(ZX.index){const H=Object.keys(idx[0]);const csv='\ufeff'+[H.join(',')].concat(idx.map(r=>H.map(h=>'"'+String(r[h]??'').replace(/"/g,'""')+'"').join(','))).join('\n');zip.file('فهرس الملفات.csv',csv);}
  say('⏳ ضغط '+idx.length+' ملف…');const blob=await zip.generateAsync({type:'blob',compression:'STORE'},m2=>say('⏳ ضغط… '+Math.round(m2.percent)+'%'));const nm=zxSafe((c.name||'company')+' - '+(ZX.kind=='img'?'صور الأصناف':'المرفقات')+' - '+new Date().toISOString().slice(0,10))+'.zip';const u=URL.createObjectURL(blob);const l=document.createElement('a');l.href=u;l.download=nm;l.click();setTimeout(()=>URL.revokeObjectURL(u),60000);say('✅ تم: '+idx.length+' ملف ('+(blob.size/1048576).toFixed(1)+' م.ب) — '+nm);}catch(e){console.warn(e);say('❌ '+e.message);}}
-try{const _ssHG=screenSuper;screenSuper=function(){const r=_ssHG.apply(this,arguments);setTimeout(()=>{try{const sl=$('#pb_card')||$('#sc_list');if(sl&&!$('#zx_card'))sl.insertAdjacentHTML('afterend',`<div class="card" id="zx_card"><div class="bar"><b style="flex:1">📦 تنزيل المرفقات وصور الأصناف</b><button class="btn g s" onclick="zxDlg()">فتح</button></div><div class="muted" style="font-size:12px">ملف مضغوط لصور أصناف أي شركة أو مرفقات سنداتها، مع اختيار القسم أو نوع السند وتسمية كل ملف (كود الصنف، الاسم، الباركود، الماركة، المورد، رقم فاتورة المورد، رقم السند، التاريخ…).</div></div>`);}catch(e){}},150);return r;};}catch(e){}
+function zxCardHtml(){return `<div class="card" id="zx_card"><div class="bar"><b style="flex:1">📦 تنزيل المرفقات وصور الأصناف</b><button class="btn g" onclick="zxDlg()">📦 فتح أداة التنزيل</button></div><div class="muted" style="font-size:12px;margin-top:6px">ملف مضغوط لصور أصناف أي شركة أو مرفقات سنداتها، مع اختيار القسم أو نوع السند وتسمية كل ملف (كود الصنف، الاسم، الباركود، الماركة، المورد، رقم فاتورة المورد، رقم السند، التاريخ…).</div></div>`;}
 
 </script>
 </body>
