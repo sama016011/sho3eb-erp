@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.31-HT';
+const BUILD='2026.12.31-HU';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -24455,6 +24455,19 @@ async function occSave(){const L=[...document.querySelectorAll('#hn_occ tr[data-
  const v=Object.assign({},ST.brand,{occasions:L});try{await rpc('erp_platform_set',{_token:ST.token,_v:v});ST.brand=v;window._occ=null;occApply(false);toast('✅ حُفظت المناسبات — تظهر للجميع تلقائيًا في مواعيدها');}catch(e){toast('⚠️ '+e.message);}}
 try{const _sxcOC=sxClass;sxClass=function(c){if(c.id=='hn_occ')return 'settings';return _sxcOC.apply(this,arguments);};}catch(e){}
 try{const _sxtOC=sxTabs;sxTabs=function(){const root=document.querySelector('#root>div');if(root&&ST.isSuper&&!document.getElementById('hn_occ'))root.insertAdjacentHTML('beforeend',occCardHtml());const r=_sxtOC.apply(this,arguments);try{occApply(false);}catch(e){}return r;};}catch(e){}
+
+
+/* ===== HT-5: 📱 occasion icons on the phone — the store / program Android apps switch their launcher icon automatically to the
+   occasion version (occasion colour + badge) when the occasion theme starts and back to the normal icon when it ends (built-in
+   icons for Ramadan, the two Eids, Hijri & Gregorian new year, Founding & National Day, Christmas; any custom occasion uses a
+   festive icon). The installed web app (PWA) and «add to home screen» get the occasion icon too ===== */
+const OCC_ICON_KEYS=['ramadan','fitr','adha','national','founding','newyear','hijri','xmas'];
+function occIconKey(o){return o?(OCC_ICON_KEYS.includes(o.k)?o.k:'party'):'default';}
+function occPhoneIcon(o){try{if(window.Android&&typeof Android.setIcon=='function'){const k=occIconKey(o);const cur=typeof Android.iconNow=='function'?Android.iconNow():localStorage.getItem('erp_occ_icon');if(cur!==k){Android.setIcon(k);try{localStorage.setItem('erp_occ_icon',k);}catch(e){}}}}catch(e){}}
+try{const _oaIC=occApply;occApply=function(site){const o=_oaIC.apply(this,arguments);try{occPhoneIcon(o);if(o)occTouchIcon(o);else if(window._occTouch){window._occTouch=null;document.querySelectorAll('link[rel="apple-touch-icon"]').forEach(l=>{if(l.dataset.orig)l.href=l.dataset.orig;});}}catch(e){}return o;};}catch(e){}
+function occDecorate(src,o,sz,cb){try{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=sz;const x=c.getContext('2d');const g=x.createLinearGradient(0,0,sz,sz);g.addColorStop(0,o.c1);g.addColorStop(1,o.c2);x.fillStyle=g;x.fillRect(0,0,sz,sz);const p=sz*0.12;x.save();x.beginPath();const r=sz*0.18;x.moveTo(p+r,p);x.arcTo(sz-p,p,sz-p,sz-p,r);x.arcTo(sz-p,sz-p,p,sz-p,r);x.arcTo(p,sz-p,p,p,r);x.arcTo(p,p,sz-p,p,r);x.closePath();x.clip();x.drawImage(im,p,p,sz-2*p,sz-2*p);x.restore();x.font=Math.round(sz*0.3)+'px serif';x.textAlign='center';x.textBaseline='middle';x.fillText(o.e,sz*0.8,sz*0.2);cb(c.toDataURL('image/png'));};im.onerror=()=>cb(src);im.src=src;}catch(e){cb(src);}}
+try{const _siIC=shopIcon;shopIcon=function(sz,cb){const o=(typeof occActive=='function')?occActive():null;if(!o)return _siIC.apply(this,arguments);return _siIC.call(this,sz,u=>occDecorate(u,o,sz,cb));};}catch(e){}
+function occTouchIcon(o){try{if(window._occTouch==o.k)return;window._occTouch=o.k;const L=[...document.querySelectorAll('link[rel="apple-touch-icon"]')];const base=(L[0]&&L[0].dataset.orig)||(L[0]&&L[0].href)||(siteBase()+'icons/app-192.png');occDecorate(base,o,180,u=>{if(!L.length){const l=document.createElement('link');l.rel='apple-touch-icon';document.head.appendChild(l);L.push(l);}L.forEach(l=>{if(!l.dataset.orig)l.dataset.orig=l.href;l.href=u;});});}catch(e){}}
 
 </script>
 </body>
