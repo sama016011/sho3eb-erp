@@ -7,7 +7,7 @@
 (function(){
   // Safety net for GitHub Pages: any unknown path -> redirect into the single app
   // and treat the last path segment as the company short-link (?c=slug).
-  var base = '/sho3eb-erp/';
+  var base = (location.pathname.indexOf('/sho3eb-erp/')===0) ? '/sho3eb-erp/' : '/';
   var p = location.pathname || '';
   var seg = '';
   if (p.indexOf(base) === 0) { seg = p.slice(base.length).replace(/\/+$/,''); }
