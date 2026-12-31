@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2026.12.31-HU';
+const BUILD='2026.12.31-HV';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -24463,7 +24463,7 @@ try{const _sxtOC=sxTabs;sxTabs=function(){const root=document.querySelector('#ro
    festive icon). The installed web app (PWA) and «add to home screen» get the occasion icon too ===== */
 const OCC_ICON_KEYS=['ramadan','fitr','adha','national','founding','newyear','hijri','xmas'];
 function occIconKey(o){return o?(OCC_ICON_KEYS.includes(o.k)?o.k:'party'):'default';}
-function occPhoneIcon(o){try{if(window.Android&&typeof Android.setIcon=='function'){const k=occIconKey(o);const cur=typeof Android.iconNow=='function'?Android.iconNow():localStorage.getItem('erp_occ_icon');if(cur!==k){Android.setIcon(k);try{localStorage.setItem('erp_occ_icon',k);}catch(e){}}}}catch(e){}}
+function occPhoneIcon(o){try{if(window.Android&&typeof Android.setOccasions=='function'&&!window._occSent){window._occSent=1;try{Android.setOccasions(JSON.stringify(occList().map(x=>({k:x.k,cal:x.cal||'g',m:+x.m,d:+x.d,days:+x.days||1,on:x.on!==false}))));}catch(e){}}if(window.Android&&typeof Android.setIcon=='function'){const k=occIconKey(o);const cur=typeof Android.iconNow=='function'?Android.iconNow():localStorage.getItem('erp_occ_icon');if(cur!==k){Android.setIcon(k);try{localStorage.setItem('erp_occ_icon',k);}catch(e){}}}}catch(e){}}
 try{const _oaIC=occApply;occApply=function(site){const o=_oaIC.apply(this,arguments);try{occPhoneIcon(o);if(o)occTouchIcon(o);else if(window._occTouch){window._occTouch=null;document.querySelectorAll('link[rel="apple-touch-icon"]').forEach(l=>{if(l.dataset.orig)l.href=l.dataset.orig;});}}catch(e){}return o;};}catch(e){}
 function occDecorate(src,o,sz,cb){try{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=sz;const x=c.getContext('2d');const g=x.createLinearGradient(0,0,sz,sz);g.addColorStop(0,o.c1);g.addColorStop(1,o.c2);x.fillStyle=g;x.fillRect(0,0,sz,sz);const p=sz*0.12;x.save();x.beginPath();const r=sz*0.18;x.moveTo(p+r,p);x.arcTo(sz-p,p,sz-p,sz-p,r);x.arcTo(sz-p,sz-p,p,sz-p,r);x.arcTo(p,sz-p,p,p,r);x.arcTo(p,p,sz-p,p,r);x.closePath();x.clip();x.drawImage(im,p,p,sz-2*p,sz-2*p);x.restore();x.font=Math.round(sz*0.3)+'px serif';x.textAlign='center';x.textBaseline='middle';x.fillText(o.e,sz*0.8,sz*0.2);cb(c.toDataURL('image/png'));};im.onerror=()=>cb(src);im.src=src;}catch(e){cb(src);}}
 try{const _siIC=shopIcon;shopIcon=function(sz,cb){const o=(typeof occActive=='function')?occActive():null;if(!o)return _siIC.apply(this,arguments);return _siIC.call(this,sz,u=>occDecorate(u,o,sz,cb));};}catch(e){}
