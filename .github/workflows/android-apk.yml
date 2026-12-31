@@ -146,6 +146,33 @@ jobs:
           except Exception as e:
               print('sitemap:', e)
           PY
+          python3 - <<'PY'
+          # occasion launcher icons: the base icon of every app with the occasion background colour and a badge
+          import os, json
+          from PIL import Image, ImageDraw, ImageFont
+          f = ImageFont.truetype('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 109)
+          OCC = {'ramadan': ('🌙', '#312e81'), 'fitr': ('🎉', '#be185d'), 'adha': ('🐑', '#15803d'), 'national': ('🇸🇦', '#166534'), 'founding': ('🏰', '#78350f'), 'newyear': ('🎆', '#1e3a8a'), 'hijri': ('🌙', '#0f766e'), 'xmas': ('🎄', '#b91c1c'), 'party': ('🎊', '#7c3aed')}
+          def emo(e, size):
+              im = Image.new('RGBA', (200, 200), (0, 0, 0, 0)); ImageDraw.Draw(im).text((100, 100), e, font=f, embedded_color=True, anchor='mm'); im = im.crop(im.getbbox())
+              return im.resize((size, int(size * im.height / im.width)), Image.LANCZOS)
+          os.makedirs('icons/occ', exist_ok=True)
+          flavors = ['rep', 'recv', 'labels', 'me', 'erp', 'shop', 'pos', 'orders', 'main']
+          if os.path.exists('icons/shops.json'):
+              flavors += ['shop_' + s['key'] for s in json.load(open('icons/shops.json'))]
+          for fl in flavors:
+              src = 'icons/%s-fg.png' % fl
+              base = Image.open(src).convert('RGBA') if os.path.exists(src) else None
+              for k, (e, col) in OCC.items():
+                  fg = Image.new('RGBA', (432, 432), (0, 0, 0, 0))
+                  if base is not None:
+                      b = base.resize((300, 300), Image.LANCZOS); fg.paste(b, (66, 66), b)
+                      bd = emo(e, 120); fg.paste(bd, (300 - bd.width // 2, 128 - bd.height // 2), bd)
+                  else:
+                      bd = emo(e, 190); fg.paste(bd, ((432 - bd.width) // 2, (432 - bd.height) // 2), bd)
+                  fg.save('icons/occ/%s_%s.png' % (fl, k))
+          json.dump(OCC, open('icons/occ/occ.json', 'w'), ensure_ascii=False)
+          print('occasion icons ok')
+          PY
           ls -la icons
           if [ "${{ github.event_name }}" = "schedule" ] && cmp -s icons/shops.json apk/shops.json; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "no store changes"; fi
       - name: Generate Android project
@@ -249,8 +276,17 @@ jobs:
             <queries><intent><action android:name="android.speech.RecognitionService"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
             <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:requestLegacyExternalStorage="true">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode|smallestScreenSize|density" android:windowSoftInputMode="adjustResize">
-                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
+              <activity-alias android:name=".Ic_default" android:targetActivity=".MainActivity" android:exported="true" android:enabled="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_ramadan" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_ramadan" android:roundIcon="@mipmap/ic_occ_ramadan"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_fitr" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_fitr" android:roundIcon="@mipmap/ic_occ_fitr"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_adha" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_adha" android:roundIcon="@mipmap/ic_occ_adha"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_national" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_national" android:roundIcon="@mipmap/ic_occ_national"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_founding" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_founding" android:roundIcon="@mipmap/ic_occ_founding"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_newyear" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_newyear" android:roundIcon="@mipmap/ic_occ_newyear"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_hijri" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_hijri" android:roundIcon="@mipmap/ic_occ_hijri"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_xmas" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_xmas" android:roundIcon="@mipmap/ic_occ_xmas"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+              <activity-alias android:name=".Ic_party" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_party" android:roundIcon="@mipmap/ic_occ_party"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
               <service android:name=".BgJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
               <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="specialUse">
                 <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Receiving internal company chat messages and approval tasks"/>
@@ -292,6 +328,19 @@ jobs:
             fi
           done
           if [ -f icons/shops.json ]; then cp icons/shops.json "$P/shops.json"; for k in $(python3 -c "import json;print(' '.join(s['key'] for s in json.load(open('icons/shops.json'))))"); do if [ -f "icons/shop_$k-fg.png" ]; then f="shop_$k"; mkdir -p "$P/app/src/$f/res/drawable-nodpi" "$P/app/src/$f/res/mipmap-anydpi-v26"; cp "icons/shop_$k-fg.png" "$P/app/src/$f/res/drawable-nodpi/ic_fgp.png"; printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ic_bgd"/><foreground android:drawable="@drawable/ic_fgp"/></adaptive-icon>' > "$P/app/src/$f/res/mipmap-anydpi-v26/ic_launcher.xml"; fi; done; fi
+          # أيقونات المناسبات لكل تطبيق (تُفعَّل تلقائيًا من البرنامج في موعد المناسبة)
+          if [ -f icons/occ/occ.json ]; then
+            for k in ramadan fitr adha national founding newyear hijri xmas party; do
+              col=$(python3 -c "import json;print(json.load(open('icons/occ/occ.json'))['$k'][1])")
+              for fl in main rep recv labels me erp shop pos orders $(python3 -c "import json,os;print(' '.join('shop_'+s['key'] for s in json.load(open('icons/shops.json'))) if os.path.exists('icons/shops.json') else '')"); do
+                [ -f "icons/occ/${fl}_$k.png" ] || continue
+                mkdir -p "$P/app/src/$fl/res/drawable-nodpi" "$P/app/src/$fl/res/mipmap-anydpi-v26" "$P/app/src/$fl/res/drawable"
+                cp "icons/occ/${fl}_$k.png" "$P/app/src/$fl/res/drawable-nodpi/ic_occfg_$k.png"
+                printf '%s\n' "<shape xmlns:android=\"http://schemas.android.com/apk/res/android\"><solid android:color=\"$col\"/></shape>" > "$P/app/src/$fl/res/drawable/ic_occbg_$k.xml"
+                printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' "<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\"><background android:drawable=\"@drawable/ic_occbg_$k\"/><foreground android:drawable=\"@drawable/ic_occfg_$k\"/></adaptive-icon>" > "$P/app/src/$fl/res/mipmap-anydpi-v26/ic_occ_$k.xml"
+              done
+            done
+          fi
           mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
           cat > "$P/app/src/main/java/com/sho3eb/erp/BgJob.java" <<'SRC_EOF'
           package com.sho3eb.erp;
@@ -374,6 +423,18 @@ jobs:
             @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
             @JavascriptInterface public int versionCode() { return BuildConfig.VERSION_CODE; }
             @JavascriptInterface public String flavor() { return BuildConfig.APP; }
+            @JavascriptInterface public String iconNow() { try { return app().getSharedPreferences("occ", 0).getString("icon", "default"); } catch (Throwable e) { return "default"; } }
+            @JavascriptInterface public boolean setIcon(String k) {
+              try {
+                String[] all = {"default", "ramadan", "fitr", "adha", "national", "founding", "newyear", "hijri", "xmas", "party"};
+                boolean ok = false; for (String a : all) if (a.equals(k)) ok = true; if (!ok) k = "party";
+                if (k.equals(iconNow())) return false;
+                PackageManager pm = app().getPackageManager(); String pkg = app().getPackageName();
+                pm.setComponentEnabledSetting(new android.content.ComponentName(pkg, "com.sho3eb.erp.Ic_" + k), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+                for (String a : all) if (!a.equals(k)) pm.setComponentEnabledSetting(new android.content.ComponentName(pkg, "com.sho3eb.erp.Ic_" + a), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+                app().getSharedPreferences("occ", 0).edit().putString("icon", k).apply(); return true;
+              } catch (Throwable e) { return false; }
+            }
             @JavascriptInterface public String company() { return Co.company(app()); }
             @JavascriptInterface public String embedded() { return Co.embedded(app()).toString(); }
             @JavascriptInterface public int isBg() { return eng == null ? 0 : eng.mode; }
