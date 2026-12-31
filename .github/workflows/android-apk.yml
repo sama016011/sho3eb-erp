@@ -288,6 +288,7 @@ jobs:
               <activity-alias android:name=".Ic_xmas" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_xmas" android:roundIcon="@mipmap/ic_occ_xmas"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
               <activity-alias android:name=".Ic_party" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_occ_party" android:roundIcon="@mipmap/ic_occ_party"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
               <service android:name=".BgJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+              <service android:name=".OccJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
               <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="specialUse">
                 <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Receiving internal company chat messages and approval tasks"/>
               </service>
@@ -342,6 +343,85 @@ jobs:
             done
           fi
           mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
+          cat > "$P/app/src/main/java/com/sho3eb/erp/OccJob.java" <<'SRC_EOF'
+          package com.sho3eb.erp;
+
+          import android.app.job.JobInfo;
+          import android.app.job.JobParameters;
+          import android.app.job.JobScheduler;
+          import android.app.job.JobService;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.pm.PackageManager;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+
+          /** يغيّر أيقونة التطبيق على الهاتف تلقائيًا حسب المناسبة (بدون فتح التطبيق) ثم يعيدها بعد انتهائها. */
+          public class OccJob extends JobService {
+            static final String[] KEYS = {"default", "ramadan", "fitr", "adha", "national", "founding", "newyear", "hijri", "xmas", "party"};
+            static final String DEF = "[{\"k\": \"newyear\", \"cal\": \"g\", \"m\": 1, \"d\": 1, \"days\": 1, \"on\": true}, {\"k\": \"founding\", \"cal\": \"g\", \"m\": 2, \"d\": 22, \"days\": 1, \"on\": true}, {\"k\": \"hijri\", \"cal\": \"h\", \"m\": 1, \"d\": 1, \"days\": 1, \"on\": true}, {\"k\": \"ramadan\", \"cal\": \"h\", \"m\": 9, \"d\": 1, \"days\": 30, \"on\": true}, {\"k\": \"fitr\", \"cal\": \"h\", \"m\": 10, \"d\": 1, \"days\": 4, \"on\": true}, {\"k\": \"adha\", \"cal\": \"h\", \"m\": 12, \"d\": 10, \"days\": 4, \"on\": true}, {\"k\": \"national\", \"cal\": \"g\", \"m\": 9, \"d\": 23, \"days\": 1, \"on\": true}, {\"k\": \"xmas\", \"cal\": \"g\", \"m\": 12, \"d\": 25, \"days\": 2, \"on\": false}]";
+
+            @Override public boolean onStartJob(JobParameters p) { try { apply(this); } catch (Throwable e) { } return false; }
+            @Override public boolean onStopJob(JobParameters p) { return false; }
+
+            static void schedule(Context c) {
+              try {
+                JobScheduler js = c.getSystemService(JobScheduler.class);
+                if (js == null || js.getPendingJob(78) != null) return;
+                js.schedule(new JobInfo.Builder(78, new ComponentName(c, OccJob.class)).setPeriodic(2 * 60 * 60 * 1000L).setPersisted(true).build());
+              } catch (Throwable e) { }
+            }
+
+            static int[] hijri(LocalDate d) {
+              android.icu.util.IslamicCalendar ic = new android.icu.util.IslamicCalendar();
+              ic.setCalculationType(android.icu.util.IslamicCalendar.CalculationType.ISLAMIC_UMALQURA);
+              ic.setTimeInMillis(d.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+              return new int[]{ic.get(android.icu.util.Calendar.MONTH) + 1, ic.get(android.icu.util.Calendar.DAY_OF_MONTH)};
+            }
+
+            static String active(Context c) throws Exception {
+              String js = c.getSharedPreferences("occ", 0).getString("list", "");
+              JSONArray L = new JSONArray(js.isEmpty() ? DEF : js);
+              LocalDate today = LocalDate.now();
+              String best = null; long bestStart = Long.MIN_VALUE;
+              for (int i = 0; i < L.length(); i++) {
+                JSONObject o = L.getJSONObject(i);
+                if (!o.optBoolean("on", true)) continue;
+                int m = o.optInt("m", 1), d = o.optInt("d", 1), days = Math.max(1, o.optInt("days", 1));
+                for (int back = -1; back <= days; back++) {
+                  LocalDate s = today.minusDays(back); // candidate start day (from tomorrow back to the first day)
+                  boolean hit;
+                  if ("h".equals(o.optString("cal"))) { int[] h = hijri(s); hit = h[0] == m && h[1] == d; }
+                  else hit = s.getMonthValue() == m && s.getDayOfMonth() == d;
+                  if (!hit) continue;
+                  long st = s.toEpochDay(), t = today.toEpochDay();
+                  if (t >= st - 1 && t <= st + days - 1 && st > bestStart) { bestStart = st; best = o.optString("k", "party"); }
+                }
+              }
+              if (best == null) return "default";
+              for (String k : KEYS) if (k.equals(best)) return best;
+              return "party";
+            }
+
+            static boolean set(Context c, String k) {
+              try {
+                boolean ok = false; for (String a : KEYS) if (a.equals(k)) ok = true; if (!ok) k = "party";
+                String cur = c.getSharedPreferences("occ", 0).getString("icon", "default");
+                if (k.equals(cur)) return false;
+                PackageManager pm = c.getPackageManager(); String pkg = c.getPackageName();
+                pm.setComponentEnabledSetting(new ComponentName(pkg, "com.sho3eb.erp.Ic_" + k), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+                for (String a : KEYS) if (!a.equals(k)) pm.setComponentEnabledSetting(new ComponentName(pkg, "com.sho3eb.erp.Ic_" + a), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+                c.getSharedPreferences("occ", 0).edit().putString("icon", k).apply();
+                return true;
+              } catch (Throwable e) { return false; }
+            }
+
+            static void apply(Context c) { try { set(c.getApplicationContext(), active(c.getApplicationContext())); } catch (Throwable e) { } }
+          }
+          SRC_EOF
+          mkdir -p "$P/app/src/main/java/com/sho3eb/erp"
           cat > "$P/app/src/main/java/com/sho3eb/erp/BgJob.java" <<'SRC_EOF'
           package com.sho3eb.erp;
 
@@ -357,6 +437,7 @@ jobs:
             private Engine e;
 
             @Override public boolean onStartJob(JobParameters p) {
+              OccJob.apply(this);
               if (Engine.live != null) return false; // الاستقبال الفوري يعمل بالفعل
               e = new Engine(this, 1, () -> jobFinished(p, false));
               e.start();
@@ -366,6 +447,7 @@ jobs:
             @Override public boolean onStopJob(JobParameters p) { if (e != null) e.finish(); return true; }
 
             static void schedule(Context c) {
+              OccJob.schedule(c); OccJob.apply(c);
               JobScheduler js = c.getSystemService(JobScheduler.class);
               if (js == null || js.getPendingJob(77) != null) return;
               js.schedule(new JobInfo.Builder(77, new ComponentName(c, BgJob.class))
@@ -424,17 +506,8 @@ jobs:
             @JavascriptInterface public int versionCode() { return BuildConfig.VERSION_CODE; }
             @JavascriptInterface public String flavor() { return BuildConfig.APP; }
             @JavascriptInterface public String iconNow() { try { return app().getSharedPreferences("occ", 0).getString("icon", "default"); } catch (Throwable e) { return "default"; } }
-            @JavascriptInterface public boolean setIcon(String k) {
-              try {
-                String[] all = {"default", "ramadan", "fitr", "adha", "national", "founding", "newyear", "hijri", "xmas", "party"};
-                boolean ok = false; for (String a : all) if (a.equals(k)) ok = true; if (!ok) k = "party";
-                if (k.equals(iconNow())) return false;
-                PackageManager pm = app().getPackageManager(); String pkg = app().getPackageName();
-                pm.setComponentEnabledSetting(new android.content.ComponentName(pkg, "com.sho3eb.erp.Ic_" + k), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-                for (String a : all) if (!a.equals(k)) pm.setComponentEnabledSetting(new android.content.ComponentName(pkg, "com.sho3eb.erp.Ic_" + a), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-                app().getSharedPreferences("occ", 0).edit().putString("icon", k).apply(); return true;
-              } catch (Throwable e) { return false; }
-            }
+            @JavascriptInterface public boolean setIcon(String k) { return OccJob.set(app(), k); }
+            @JavascriptInterface public void setOccasions(String json) { try { new org.json.JSONArray(json); app().getSharedPreferences("occ", 0).edit().putString("list", json).apply(); OccJob.schedule(app()); OccJob.apply(app()); } catch (Throwable e) { } }
             @JavascriptInterface public String company() { return Co.company(app()); }
             @JavascriptInterface public String embedded() { return Co.embedded(app()).toString(); }
             @JavascriptInterface public int isBg() { return eng == null ? 0 : eng.mode; }
