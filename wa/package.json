@@ -1,0 +1,13 @@
+{
+  "name": "sho3eb-wa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sho3eb ERP - WhatsApp Web gateway for trials (linked device, no official API)",
+  "main": "server.js",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.0",
+    "pino": "^9.0.0",
+    "qrcode": "^1.5.3"
+  }
+}

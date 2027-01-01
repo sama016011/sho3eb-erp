@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 9
+# RUNNER_VERSION: 10
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -10,9 +10,11 @@
 #   (database maintenance, backup compression + restore verification, and a low-priority CPU burst)
 # - v8: permanent HTTPS link https://<public-ip>.sslip.io (Caddy + free Let's Encrypt certificate) when ports 80/443 are open;
 #   the Cloudflare quick tunnel stays as an automatic fallback
+# - v10: optional WhatsApp Web gateway for trials (wa_install): Node 20 + Baileys as service sho3eb-wa on 127.0.0.1:3100,
+#   published by Caddy at https://<domain>/wa (linked-device QR login, per-company session tokens)
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=9
+RUNNER_VER=10
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -130,6 +132,49 @@ verify_backup() { # restore the newest backup into a scratch database and count 
 
 status_json() { jq -nc --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson tun "$TUN_OK" --arg url "$URL" --argjson heals "$HEALS" --arg lh "$LAST_HEAL" --argjson tr "$TUN_RESTARTS" '{pg_ok:$pg,api_ok:$api,tunnel_ok:$tun,url:$url,heals:$heals,last_heal:$lh,tunnel_restarts:$tr}'; }
 
+# ---- v10: WhatsApp Web gateway (trial, no official API). Installed on demand by the "wa_install" command.
+WA_DIR="$ROOT/wa"
+wa_node() { if [ -x "$ROOT/node/bin/node" ]; then echo "$ROOT/node/bin"; return 0; fi
+  if command -v node >/dev/null 2>&1 && [ "$(node -v | cut -c2- | cut -d. -f1)" -ge 20 ] 2>/dev/null; then dirname "$(command -v node)"; return 0; fi; return 1; }
+wa_install() {
+  local a v=v20.18.1 base nb h
+  mkdir -p "$WA_DIR"
+  if ! nb=$(wa_node); then
+    case "$(uname -m)" in aarch64|arm64) a=arm64 ;; *) a=x64 ;; esac
+    curl -fsSL -m 300 "https://nodejs.org/dist/$v/node-$v-linux-$a.tar.gz" -o /tmp/sho3eb-node.tgz || { echo '"node download failed"'; return 1; }
+    rm -rf "$ROOT/node"; mkdir -p "$ROOT/node"; tar -xzf /tmp/sho3eb-node.tgz -C "$ROOT/node" --strip-components=1 || { echo '"node extract failed"'; return 1; }
+    rm -f /tmp/sho3eb-node.tgz; nb="$ROOT/node/bin"
+  fi
+  base="${RUNNERURL%/*}/wa"
+  curl -fsSL -m 60 "$base/server.js?v=$(now)" -o "$WA_DIR/server.js" && curl -fsSL -m 60 "$base/package.json?v=$(now)" -o "$WA_DIR/package.json" || { echo '"gateway download failed"'; return 1; }
+  (cd "$WA_DIR" && PATH="$nb:$PATH" npm install --omit=dev --no-audit --no-fund > "$ROOT/logs/wa-install.log" 2>&1) || { jq -nc --arg e "$(tail -n 5 "$ROOT/logs/wa-install.log")" '"npm failed: "+$e'; return 1; }
+  id sho3ebwa >/dev/null 2>&1 || useradd --system --home-dir "$WA_DIR" --shell /usr/sbin/nologin sho3ebwa
+  chown -R sho3ebwa: "$WA_DIR"
+  cat > /etc/systemd/system/sho3eb-wa.service <<UNIT
+[Unit]
+Description=Sho3eb WhatsApp Web gateway (trial)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=sho3ebwa
+Group=sho3ebwa
+Environment=WA_ROOT=$WA_DIR WA_PORT=3100
+WorkingDirectory=$WA_DIR
+ExecStart=$nb/node $WA_DIR/server.js
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload; systemctl enable --now sho3eb-wa >/dev/null 2>&1; systemctl restart sho3eb-wa; sleep 4
+  h=$(curl -s -m 10 http://127.0.0.1:3100/wa/health)
+  echo "$h" | grep -q '"ok":true' || { jq -nc --arg e "$(journalctl -u sho3eb-wa -n 8 --no-pager 2>/dev/null)" '"gateway did not start: "+$e'; return 1; }
+  relay_dir; printf 'handle /wa/* {\n  reverse_proxy 127.0.0.1:3100\n}\n' > /etc/caddy/relay.d/_wa.caddy; chmod 644 /etc/caddy/relay.d/_wa.caddy
+  RELAY_ERR=''
+  if ! relay_caddy_apply; then rm -f /etc/caddy/relay.d/_wa.caddy; relay_caddy_apply >/dev/null 2>&1; jq -nc --arg e "$RELAY_ERR" '{ok:false,err:$e,local:true}'; return 1; fi
+  log "wa: gateway installed at https://$ST_DOM/wa"
+  jq -nc --arg url "https://$ST_DOM/wa" '{ok:true,url:$url}'
+}
 run_cmd() { # $1 = command json
   local id cmd res ok=true
   id=$(echo "$1" | jq -r '.id'); cmd=$(echo "$1" | jq -r '.cmd')
@@ -153,6 +198,9 @@ run_cmd() { # $1 = command json
     stable_url) stable_check; res=$(stable_json) ;;
     relay_add) res=$(relay_add "$1") || ok=false ;;
     relay_del) res=$(relay_del "$1") || ok=false ;;
+    wa_install) res=$(wa_install) || ok=false ;;
+    wa_restart) systemctl restart sho3eb-wa 2>/dev/null; sleep 3; res=$(jq -nc --arg v "$(curl -s -m 8 http://127.0.0.1:3100/wa/health)" '$v') ;;
+    wa_logs) res=$(jq -nc --arg v "$(journalctl -u sho3eb-wa -n 40 --no-pager 2>/dev/null; tail -n 15 "$ROOT/logs/wa-install.log" 2>/dev/null)" '$v') ;;
     reboot) res='"rebooting in 1 minute"' ;;
     *) ok=false; res='"unknown command"' ;;
   esac
