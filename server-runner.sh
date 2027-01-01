@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 10
+# RUNNER_VERSION: 11
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -14,7 +14,7 @@
 #   published by Caddy at https://<domain>/wa (linked-device QR login, per-company session tokens)
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=10
+RUNNER_VER=11
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -134,10 +134,10 @@ status_json() { jq -nc --argjson pg "$PG_OK" --argjson api "$API_OK" --argjson t
 
 # ---- v10: WhatsApp Web gateway (trial, no official API). Installed on demand by the "wa_install" command.
 WA_DIR="$ROOT/wa"
-wa_node() { if [ -x "$ROOT/node/bin/node" ]; then echo "$ROOT/node/bin"; return 0; fi
-  if command -v node >/dev/null 2>&1 && [ "$(node -v | cut -c2- | cut -d. -f1)" -ge 20 ] 2>/dev/null; then dirname "$(command -v node)"; return 0; fi; return 1; }
+wa_node() { if [ -x "$ROOT/node/bin/node" ] && [ "$("$ROOT/node/bin/node" -v | cut -c2- | cut -d. -f1)" -ge 22 ] 2>/dev/null; then echo "$ROOT/node/bin"; return 0; fi
+  if command -v node >/dev/null 2>&1 && [ "$(node -v | cut -c2- | cut -d. -f1)" -ge 22 ] 2>/dev/null; then dirname "$(command -v node)"; return 0; fi; return 1; }
 wa_install() {
-  local a v=v20.18.1 base nb h
+  local a v=v22.19.0 base nb h i
   mkdir -p "$WA_DIR"
   if ! nb=$(wa_node); then
     case "$(uname -m)" in aarch64|arm64) a=arm64 ;; *) a=x64 ;; esac
@@ -166,8 +166,8 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl daemon-reload; systemctl enable --now sho3eb-wa >/dev/null 2>&1; systemctl restart sho3eb-wa; sleep 4
-  h=$(curl -s -m 10 http://127.0.0.1:3100/wa/health)
+  systemctl daemon-reload; systemctl enable sho3eb-wa >/dev/null 2>&1; systemctl restart sho3eb-wa
+  for i in $(seq 1 15); do sleep 3; h=$(curl -s -m 5 http://127.0.0.1:3100/wa/health); echo "$h" | grep -q '"ok":true' && break; done
   echo "$h" | grep -q '"ok":true' || { jq -nc --arg e "$(journalctl -u sho3eb-wa -n 8 --no-pager 2>/dev/null)" '"gateway did not start: "+$e'; return 1; }
   relay_dir; printf 'handle /wa/* {\n  reverse_proxy 127.0.0.1:3100\n}\n' > /etc/caddy/relay.d/_wa.caddy; chmod 644 /etc/caddy/relay.d/_wa.caddy
   RELAY_ERR=''
