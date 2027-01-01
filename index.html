@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2027.01.01-IJ';
+const BUILD='2027.01.01-IK';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -1968,15 +1968,15 @@ async function docSave(){if(DOC.status=='void')return toast('⛔ السند مل
  if(!DOC.id)docLog('create');else docLog('edit');
  const data={no,type:DOC.type,date:day,branchId:$('#d_branch').value,party:partyId,partyName:party?party.name:(DOC.type=='POS'?'عميل نقاط بيع':''),
    source:DOC.source||'',srcMode:DOC.srcMode||'',status:DOC.status||'draft',log:DOC.log||[],att:DOC.att||[],
-   items:items.map(c=>({batch:c.batch||'',exp:c.exp||'',productId:c.productId,name:c.name,sku:c.sku||'',code:c.code||'',qty:+c.qty||0,price:+c.price||0,lp:c.lp!=null?+c.lp:+c.price||0,dt:c.dt||'v',dv:+c.dv||0,ldisc:+c.ldisc||0,cost:+c.cost||0,taxable:c.taxable,srcQty:c.srcQty,srcPrice:c.srcPrice,...(c.pcOk?{pcOk:true}:{}),...(+c.fq?{pq:+c.pq||0,fq:+c.fq}:{})})),
+   items:items.map(c=>({batch:c.batch||'',exp:c.exp||'',productId:c.productId,name:c.name,sku:c.sku||'',code:c.code||'',qty:+c.qty||0,price:+c.price||0,lp:c.lp!=null?+c.lp:+c.price||0,dt:c.dt||'v',dv:+c.dv||0,ldisc:+c.ldisc||0,cost:+c.cost||0,...(+c.lcu?{lcu:+c.lcu}:{}),taxable:c.taxable,srcQty:c.srcQty,srcPrice:c.srcPrice,...(c.pcOk?{pcOk:true}:{}),...(+c.fq?{pq:+c.pq||0,fq:+c.fq}:{})})),
    subtotal:t.sub,discount:t.disc,tax:t.tax,total:t.tot,paid:($('#d_paid')?+$('#d_paid').value||0:0),method:($('#d_method')?$('#d_method').value:'CASH'),note:(inv.note||'').trim(),
    cashier:inv.cashier||ST.user.name||ST.user.username,createdBy:inv.createdBy||inv.cashier||ST.user.name||ST.user.username,createdAt:inv.createdAt||Date.now(),updatedBy:ST.user.name||ST.user.username,updatedAt:Date.now(),
-   fees:(DOC.fees||[]).filter(x=>x.name||+x.amount).map(x=>({name:x.name||'',amount:+x.amount||0,taxable:x.taxable!==false})),feesTotal:t.fees||0,
+   fees:(DOC.fees||[]).filter(x=>x.name||+x.amount).map(x=>({name:x.name||'',amount:+x.amount||0,taxable:x.taxable!==false,...(x.acct?{acct:x.acct}:{})})),feesTotal:t.fees||0,
    shipDate:($('#d_ship')||{}).value||inv.shipDate||'',recvDate:($('#d_recv')||{}).value||inv.recvDate||'',priceList:($('#d_pl')||{}).value||inv.priceList||'',
    cc:$('#d_cc')?$('#d_cc').value:(inv.cc||''),salesRep:($('#d_rep')||{}).value||inv.salesRep||'',purchOfficer:($('#d_po')||{}).value||inv.purchOfficer||'',...((DOC.type=='QUOTE'||DOC.type=='SALE')?fleetVal('d',inv):{}),...(typeof docExtra=='function'?docExtra(inv):{})};
  const prods=ST.cache.product||await dbList('product');const PMAP=new Map();prods.forEach(x=>{if(!PMAP.has(x._id))PMAP.set(x._id,x);});
  if(DOC.id&&inv.items){for(const o of inv.items){const p=PMAP.get(o.productId);if(p&&p.track!==false){p.stock=(+p.stock||0)-cfg.stock*(+o.qty||0);}}}
- for(const c of items){const p=PMAP.get(c.productId);if(p&&p.track!==false){p.stock=(+p.stock||0)+cfg.stock*(+c.qty||0);if(cfg.cost&&+c.price)p.cost=+c.price;}}
+ for(const c of items){const p=PMAP.get(c.productId);if(p&&p.track!==false){p.stock=(+p.stock||0)+cfg.stock*(+c.qty||0);if(cfg.cost&&+c.price)p.cost=+(+c.price+(+c.lcu||0)).toFixed(4);}}
  const nid=await dbPut('invoice',DOC.id||null,data);DOC.id=nid;if(window._repVisitId){try{await repLinkDoc(DOC.type,no,(nid&&nid.id)||nid,data.total);}catch(e){}}
  const touched=new Set([...(inv.items||[]).map(x=>x.productId),...items.map(x=>x.productId)]);
  if(cfg.stock||cfg.cost){const chg=[];for(const pid of touched){const p=PMAP.get(pid);if(p)chg.push(p);}await prodPutBatch(chg);}
@@ -25436,6 +25436,37 @@ async function logoApplyAll(old,d){await rpc('erp_company_logo_set',{_token:ST.t
 async function coLogoStrip(){const old=ST.company&&ST.company.logo;if(!old)return toast('لا يوجد شعار');try{const r=await logoStripBg(old);if(!r.changed)return toast('ℹ️ '+r.why);await logoApplyAll(old,r.data);toast('✅ أُزيلت خلفية الشعار ('+r.removed+'% من الصورة)');go('settings');}catch(e){toast('⚠️ '+e.message);}}
 try{const _clsIJ=coLogoSave;coLogoSave=async function(){const f=$('#co_logo')&&$('#co_logo').files[0];const auto=document.getElementById('co_logo_nobg');if(!f||!auto||!auto.checked)return _clsIJ.apply(this,arguments);if(f.size>2500000)return toast('الصورة كبيرة (الحد 2.5MB)');try{const d0=await fileToData(f);const r=await logoStripBg(d0);const d=r.data;if(d.length>560000)return toast('الشعار كبير بعد المعالجة — استخدم صورة أصغر');await logoApplyAll(ST.company.logo,d);toast(r.changed?'✅ حُفظ الشعار بدون خلفية':'✅ حُفظ الشعار');go('settings');}catch(e){toast(e.message);}};}catch(e){}
 try{const _psIJ=PAGES.settings;PAGES.settings=async function(){const r=await _psIJ.apply(this,arguments);try{const inp=document.getElementById('co_logo');if(inp&&!document.getElementById('co_logo_nobg')){const bar=inp.closest('.bar')||inp.parentElement;bar.insertAdjacentHTML('afterend',`<div class="bar" style="margin-top:6px;flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="co_logo_nobg" style="width:auto" checked> 🪄 إزالة الخلفية تلقائيًا عند الرفع</label>${ST.company&&ST.company.logo?'<button class="btn o" onclick="coLogoStrip()">🪄 إزالة خلفية الشعار الحالي</button>':''}</div>`);}}catch(e){}return r;};}catch(e){}
+
+
+/* ===== IK-1: 💼 additions on purchase and sales invoices — each addition chooses where it is settled in the accounts:
+   • purchase invoice (freight, loading, customs, insurance…): «load on item cost» (default) — spread over the lines by value, so the
+     inventory account and each item's cost move together and the cost of sales is right — or an expense account of your choice
+     (e.g. transport out, general expenses), or any other account
+   • sales invoice (delivery, installation, service…): «fee & service revenue 43» (default), any other revenue account, or a liability
+     account for amounts collected on behalf of others (e.g. a courier's fee) — the VAT part always goes to output VAT
+   The choice is remembered per addition name, shown on every line, and posted by the ledger ===== */
+const FEE_PUR=['PURCHASE','PRETURN','QORDER','PORDER'],FEE_SAL=['SALE','POS','SRETURN','POSRETURN','QUOTE','SORDER'];
+async function feeMapGet(){if(window._feeMap)return window._feeMap;try{window._feeMap=(await kvGet('feeacct',null))||{};}catch(e){window._feeMap={};}return window._feeMap;}
+function feeKind(t){return FEE_PUR.includes(t)?'pur':FEE_SAL.includes(t)?'sal':'';}
+function feeDefLabel(k){return k=='pur'?'📦 تحميل على تكلفة الأصناف (المخزون '+accMap('INV')+')':'💼 إيرادات الرسوم والخدمات ('+accMap('FEES')+')';}
+function feeOpts(k,sel){const A=(window._GL&&window._GL.acc&&window._GL.acc.list)||[];const L=A.filter(a=>!a.kids.length&&a.active!==false&&!a.cash&&(k=='pur'?(/^[56]/.test(a.code)||a.type=='expense'):(/^4/.test(a.code)||a.type=='revenue'||/^2/.test(a.code))));
+ return `<option value="" ${!sel?'selected':''}>${feeDefLabel(k)}</option>`+(k=='pur'?'<optgroup label="مصروف (لا يدخل في تكلفة الأصناف)">':'<optgroup label="حساب إيراد آخر / تحصيل لحساب الغير">')+L.map(a=>`<option value="${a.code}" ${a.code==sel?'selected':''}>${esc(a.code)} — ${esc(a.name)}</option>`).join('')+'</optgroup>';}
+try{const _dfIK=docFees;docFees=function(){_dfIK.apply(this,arguments);try{const k=feeKind(DOC.type);const b=$('#d_fees');if(!k||!b)return;if(!window._GL){glLoad().then(()=>{if($('#d_fees'))docFees();}).catch(()=>{});}const M=window._feeMap||{};if(!window._feeMap)feeMapGet().then(()=>{if($('#d_fees'))docFees();});
+  const rows=[...b.querySelectorAll('table tr')];if(!rows.length)return;const h=rows[0];if(!h.querySelector('.fee-ac'))h.insertAdjacentHTML('beforeend','<th class="fee-ac">الحساب / المعالجة المحاسبية</th>');
+  rows.slice(1).forEach((tr,i)=>{const x=(DOC.fees||[])[i];if(!x||tr.querySelector('.fee-ac'))return;if(x.acct==null&&M[x.name]!=null)x.acct=M[x.name];tr.insertAdjacentHTML('beforeend',`<td class="fee-ac"><select style="min-width:230px" onchange="DOC.fees[${i}].acct=this.value;feeHint()">${feeOpts(k,x.acct||'')}</select></td>`);});
+  if(!document.getElementById('fee_hint'))b.insertAdjacentHTML('beforeend','<div id="fee_hint" class="muted" style="font-size:12px;margin-top:4px"></div>');feeHint();}catch(e){}};}catch(e){}
+function feeHint(){const el=document.getElementById('fee_hint');if(!el)return;const k=feeKind(DOC.type);const F=(DOC.fees||[]).filter(x=>+x.amount);if(!F.length){el.textContent='';return;}
+ const ld=F.filter(x=>!x.acct).reduce((a,x)=>a+(+x.amount||0),0);el.innerHTML=k=='pur'?(ld?`📦 ${m(ld)} تُوزَّع على الأصناف حسب القيمة وتدخل في تكلفتها (تظهر في «تكلفة الوحدة» وتكلفة المبيعات لاحقًا)`:'')+(F.some(x=>x.acct)?' • البنود الأخرى تُسجَّل مصروفًا في حساباتها':''):`القيد: من ح/ العميل — إلى ح/ ${F.map(x=>esc(x.name||'رسوم')+' ← '+(x.acct||accMap('FEES'))).join('، ')} + ضريبة المخرجات`;}
+// spread the «load on cost» additions of a purchase over its lines (cost per unit) before saving
+function feeLoadCalc(){const k=feeKind(DOC.type);(DOC.items||[]).forEach(c=>{delete c.lcu;});if(k!='pur')return 0;const ld=(DOC.fees||[]).filter(x=>!x.acct).reduce((a,x)=>a+(+x.amount||0),0);if(!(ld>0))return 0;const val=c=>Math.max(0,(+c.qty||0)*(+c.price||0)-(+c.dv||0));const tv=(DOC.items||[]).reduce((a,c)=>a+val(c),0);if(!(tv>0))return 0;
+ (DOC.items||[]).forEach(c=>{const q=+c.qty||0;if(q>0)c.lcu=+(ld*val(c)/tv/q).toFixed(4);});return ld;}
+try{const _dsIK=docSave;docSave=async function(){try{feeLoadCalc();const M=await feeMapGet();let ch=false;(DOC.fees||[]).forEach(x=>{if(x.name&&x.acct!=null&&M[x.name]!==x.acct){M[x.name]=x.acct;ch=true;}});if(ch)kvSet('feeacct',M).catch(()=>{});}catch(e){}return _dsIK.apply(this,arguments);};}catch(e){}
+// the ledger: move each addition from the default account to the chosen one
+try{const _geIK=glEntries;glEntries=function(G){const E=_geIK.apply(this,arguments);try{const by={};(G.invs||[]).forEach(i=>{if(!i||!(i.fees||[]).some(x=>x.acct&&+x.amount))return;if(!invConfirmed(i))return;by[i._id]=i;});if(!Object.keys(by).length)return E;const M=k=>accMap(k);
+ E.forEach(e=>{const i=by[e.doc];if(!i||e._feeX||!(e.src==i.type))return;e._feeX=1;const f=(typeof i.fx=='number'&&i.cc)?i.fx:1;const k=feeKind(i.type);const neg=['PRETURN','SRETURN','POSRETURN'].includes(i.type);
+  (i.fees||[]).forEach(x=>{const a=r2((+x.amount||0)*f);if(!x.acct||!(a>0))return;const memo=(x.name||'رسوم')+' — '+(i.no||'');
+   if(k=='pur'){e.lines.push(neg?{a:x.acct,dr:0,cr:a,party:'',pt:'',memo,cc:''}:{a:x.acct,dr:a,cr:0,party:'',pt:'',memo,cc:''});e.lines.push(neg?{a:M('INV'),dr:a,cr:0,party:'',pt:'',memo:'إعادة تبويب إضافة الشراء',cc:''}:{a:M('INV'),dr:0,cr:a,party:'',pt:'',memo:'إعادة تبويب إضافة الشراء',cc:''});}
+   else if(k=='sal'){e.lines.push(neg?{a:x.acct,dr:a,cr:0,party:'',pt:'',memo,cc:''}:{a:x.acct,dr:0,cr:a,party:'',pt:'',memo,cc:''});e.lines.push(neg?{a:M('FEES'),dr:0,cr:a,party:'',pt:'',memo:'إعادة تبويب الرسوم',cc:''}:{a:M('FEES'),dr:a,cr:0,party:'',pt:'',memo:'إعادة تبويب الرسوم',cc:''});}});});}catch(e){console.warn('fees',e);}return E;};}catch(e){}
 
 </script>
 </body>
