@@ -106,7 +106,7 @@ create table if not exists erp_dev_lock(company_id uuid not null, dev text not n
 alter table erp_dev_lock enable row level security;
 revoke all on erp_dev_lock from anon, authenticated;
 create or replace function erp_devlock_cfg(_company uuid) returns jsonb language sql stable security definer as $$
-  select coalesce((select data->'v' from erp_docs where company_id=_company and collection='kv' and id='devlockcfg'),'{}'::jsonb) $$;
+  select coalesce((select data->'v' from erp_docs where company_id=_company and collection='kv' and id='devlockcfg'),'{"on":true,"max":5}'::jsonb) $$;
 create or replace function erp_dev_note(_company uuid,_dev text,_user text,_ua text,_ok boolean) returns int language plpgsql security definer as $$
 declare cfg jsonb := erp_devlock_cfg(_company); mx int; f int;
 begin

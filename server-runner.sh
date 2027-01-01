@@ -96,7 +96,10 @@ update_db() {
   out=$(runuser -u postgres -- psql -p "$PGPORT" -d sho3eb -v ON_ERROR_STOP=1 -q -f "$f" 2>&1); local rc=$?
   q "notify pgrst, 'reload schema'" >/dev/null
   if [ $rc -ne 0 ]; then jq -nc --arg e "$(echo "$out" | tail -n 3)" '"schema error: "+$e'; return 1; fi
-  log 'db: schema updated'; echo '"schema updated"'
+  log 'db: schema updated'
+  # every server gets the WhatsApp gateway automatically (new servers, and old installs without the outbox secret)
+  if [ ! -f /etc/systemd/system/sho3eb-wa.service ] || [ ! -s "$WA_DIR/gw.secret" ]; then ( wa_install >>"$ROOT/wa-install.log" 2>&1 & ) ; fi
+  echo '"schema updated"'
 }
 self_update() { # $1=force
   local tmp="$ROOT/runner.new.sh" v
