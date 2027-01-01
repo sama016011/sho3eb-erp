@@ -42,6 +42,26 @@ async function start(sid) {
   });
   return st;
 }
+// outbox on this server's database (password-reset codes, order messages…) — taken with the gateway's own secret
+const API = process.env.WA_API || 'http://127.0.0.1:3000';
+let SECRET = ''; try { SECRET = fs.readFileSync(path.join(ROOT, 'gw.secret'), 'utf8').trim(); } catch (e) {}
+const sidOf = l => String(l || '').toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 60);
+async function dbRpc(fn, args) { const r = await fetch(API + '/rpc/' + fn, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) }); if (!r.ok) throw new Error(fn + ' ' + r.status); return r.json(); }
+let pumping = false;
+async function pump() {
+  if (!SECRET || pumping) return; pumping = true;
+  try {
+    const rows = await dbRpc('erp_wa_outbox_take', { _secret: SECRET, _limit: 10 }) || [];
+    for (const m of rows) {
+      const st = S[sidOf(m.link)]; let ok = false, err = '';
+      if (st && st.state === 'open' && st.sock) { try { await st.sock.sendMessage(jid(m.to_phone), { text: m.body }); ok = true; st.sent++; } catch (e) { err = String(e.message || e); st.failed++; } }
+      else err = 'session ' + sidOf(m.link) + ' not connected';
+      await dbRpc('erp_wa_outbox_done', { _secret: SECRET, _id: m.id, _ok: ok, _err: err }).catch(() => {});
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  } catch (e) {} finally { pumping = false; }
+}
+setInterval(pump, 4000);
 // resume linked sessions after a restart
 for (const sid of fs.readdirSync(AUTH)) { if (okSid(sid) && fs.existsSync(path.join(AUTH, sid, 'creds.json'))) start(sid).catch(() => {}); }
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type,x-wa-token', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' }); res.end(JSON.stringify(obj)); };
@@ -50,7 +70,7 @@ http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') return send(res, 204, {});
     const u = new URL(req.url, 'http://x'); const p = u.pathname.replace(/^\/wa/, '');
-    if (p === '/' || p === '/health') return send(res, 200, { ok: true, service: 'sho3eb-wa', sessions: Object.keys(S).length });
+    if (p === '/' || p === '/health') return send(res, 200, { ok: true, service: 'sho3eb-wa', sessions: Object.keys(S).length, outbox: !!SECRET });
     const m = p.match(/^\/s\/([^/]+)\/(start|status|send|send-file|logout)$/); if (!m) return send(res, 404, { ok: false, err: 'not found' });
     const [, sid, act] = m; if (!okSid(sid)) return send(res, 400, { ok: false, err: 'bad session' });
     const tok = String(req.headers['x-wa-token'] || ''); if (tok.length < 16) return send(res, 401, { ok: false, err: 'token required' });

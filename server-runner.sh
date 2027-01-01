@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 11
+# RUNNER_VERSION: 12
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -14,7 +14,7 @@
 #   published by Caddy at https://<domain>/wa (linked-device QR login, per-company session tokens)
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=11
+RUNNER_VER=12
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -148,8 +148,10 @@ wa_install() {
   base="${RUNNERURL%/*}/wa"
   curl -fsSL -m 60 "$base/server.js?v=$(now)" -o "$WA_DIR/server.js" && curl -fsSL -m 60 "$base/package.json?v=$(now)" -o "$WA_DIR/package.json" || { echo '"gateway download failed"'; return 1; }
   (cd "$WA_DIR" && PATH="$nb:$PATH" npm install --omit=dev --no-audit --no-fund > "$ROOT/logs/wa-install.log" 2>&1) || { jq -nc --arg e "$(tail -n 5 "$ROOT/logs/wa-install.log")" '"npm failed: "+$e'; return 1; }
+  [ -s "$WA_DIR/gw.secret" ] || (umask 077; head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40 > "$WA_DIR/gw.secret")
+  q "insert into erp_srv_cfg(k,v) values('wa_secret','$(tr -dc 'A-Za-z0-9' < "$WA_DIR/gw.secret")') on conflict(k) do update set v=excluded.v" >/dev/null
   id sho3ebwa >/dev/null 2>&1 || useradd --system --home-dir "$WA_DIR" --shell /usr/sbin/nologin sho3ebwa
-  chown -R sho3ebwa: "$WA_DIR"
+  chown -R sho3ebwa: "$WA_DIR"; chmod 600 "$WA_DIR/gw.secret"
   cat > /etc/systemd/system/sho3eb-wa.service <<UNIT
 [Unit]
 Description=Sho3eb WhatsApp Web gateway (trial)
@@ -158,7 +160,7 @@ Wants=network-online.target
 [Service]
 User=sho3ebwa
 Group=sho3ebwa
-Environment=WA_ROOT=$WA_DIR WA_PORT=3100
+Environment=WA_ROOT=$WA_DIR WA_PORT=3100 WA_API=http://127.0.0.1:${APIPORT:-3000}
 WorkingDirectory=$WA_DIR
 ExecStart=$nb/node $WA_DIR/server.js
 Restart=always
