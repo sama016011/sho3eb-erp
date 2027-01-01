@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='2027.01.01-IU';
+const BUILD='2027.01.01-IV';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -26334,6 +26334,15 @@ async function pkgSetupDlg(){if(!confirm('تجهيز أدوات التغليف �
 // recipes: packaging lines inside kitchen / manufacturing BOMs are cost items like any ingredient (already supported); show a hint in the BOM editor
 try{const g=NAV.find(x=>x.items.some(i=>i[0]=='manufacture'))||NAV.find(x=>x.items.some(i=>i[0]=='kitchen'))||NAV.find(x=>x.items.some(i=>i[0]=='reorder'));if(g&&!g.items.some(i=>i[0]=='packaging'))g.items.push(['packaging','أدوات التغليف','📦']);}catch(e){}
 try{const _csIU=canSee;canSee=function(k){if(k=='packaging')return !!ST.user&&!ST.isSuper&&(ST.role=='owner'||ST.role=='manager'||_csIU('manufacture')||_csIU('reorder'));return _csIU.apply(this,arguments);};}catch(e){}
+
+
+/* ===== IV-1: 🗂️ the compact navigator for every «open documents» bar — transfers between branches opened together (and any other bar of
+   opened documents) now show ⏮ ◀ [document ▾ / n of N] ▶ ⏭ instead of all the document numbers side by side ===== */
+window._oswG=[];
+function oswGo(gi,k){const g=window._oswG[gi];if(!g)return;const b=g[k-1];if(b)b.click();}
+docSwScan=function(){document.querySelectorAll('#body .card').forEach(c=>{if(c.dataset.dsw)return;const b=c.querySelector(':scope > b');if(!b||!/المفتوحة\s*(\(\d+\))?:\s*$/.test(b.textContent.trim()))return;const chips=c.querySelector('.chips');if(!chips)return;const bt=[...chips.querySelectorAll('button')];if(bt.length<2)return;const cur=Math.max(1,bt.findIndex(x=>x.classList.contains('on'))+1);c.dataset.dsw=1;chips.style.display='none';const gi=window._oswG.push(bt)-1;if(window._oswG.length>200)window._oswG.splice(0,100);const fn='oswGo.bind(null,'+gi+')';
+ c.insertAdjacentHTML('beforeend',xpgHtml(cur,bt.length,fn,`<select onchange="${fn}(+this.value)">${bt.map((x,i)=>`<option value="${i+1}" ${i+1==cur?'selected':''}>${esc((x.textContent||'').trim()||'—')}</option>`).join('')}</select>`));b.textContent=b.textContent.replace(/\s*(\(\d+\))?:\s*$/,'')+' ('+bt.length+'):';});};
+(function(){try{const st=document.createElement('style');st.textContent='.xpg select{min-width:130px}';document.head.appendChild(st);}catch(e){}})();
 
 </script>
 </body>
