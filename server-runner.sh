@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RUNNER_VERSION: 12
+# RUNNER_VERSION: 13
 # ============================================================
 # Sho3eb ERP - Linux server runner (keeps the local server healthy)
 # - PostgreSQL, PostgREST API and the Cloudflare tunnel are checked every 30 seconds
@@ -14,7 +14,7 @@
 #   published by Caddy at https://<domain>/wa (linked-device QR login, per-company session tokens)
 # Runs as the systemd service "sho3eb-runner" (systemd restarts it if it stops).
 # ============================================================
-RUNNER_VER=12
+RUNNER_VER=13
 ROOT=/opt/sho3eb
 CFG="$ROOT/config.json"
 LOGF="$ROOT/logs/runner.log"
@@ -213,7 +213,7 @@ run_cmd() { # $1 = command json
   main_rpc erp_server_cmd_done "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" --argjson id "$id" --argjson ok "$ok" --argjson v "$res" '{_code:$code,_secret:$sec,_id:$id,_ok:$ok,_result:{v:$v}}')" >/dev/null || log "cmd report error"
   log "cmd $cmd ok=$ok"
   [ "$cmd" = reboot ] && [ "$ok" = true ] && shutdown -r +1 'Sho3eb server restart requested from the admin panel'
-  if [ "$cmd" = update_runner ] && echo "$res" | grep -q 'updated to'; then exit 3; fi
+  if [ "$cmd" = update_runner ] && echo "$res" | grep -q 'updated to'; then RESTART_AFTER=1; fi
 }
 
 # ---- permanent link: https://<ip-with-dashes>.sslip.io -> Caddy (auto HTTPS) -> local API. Free, no domain needed.
@@ -336,7 +336,9 @@ beat() {
   LAST_BEAT=$(now)
   cmds=$(main_rpc erp_server_cmd_take "$(jq -nc --arg code "$CODE" --arg sec "$SECRET" '{_code:$code,_secret:$sec}')")
   if echo "$cmds" | jq -e 'type=="array"' >/dev/null 2>&1; then
+    RESTART_AFTER=''
     while read -r one; do [ -n "$one" ] && run_cmd "$one"; done < <(echo "$cmds" | jq -c '.[]')
+    [ -n "$RESTART_AFTER" ] && exit 3  # restart into the new runner only after every taken command has run
   fi
 }
 
