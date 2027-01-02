@@ -188,7 +188,7 @@ function copyLink(){const i=$('#u_link');if(!i)return;i.select();try{document.ex
 
 // ---- global state ----
 const ST={url:'',key:'',token:'',user:null,company:null,role:'',cur:'',tax:0,page:'dashboard',cache:{},brand:{},cbrand:null,isSuper:false,superExists:true,companyParam:''};
-const BUILD='JE';
+const BUILD='JF';
 const DEFAULT_URL='https://ggkofxjfiijbdhqgelog.supabase.co';
 const DEFAULT_KEY='sb_publishable_IPH9d0mbj7fzAG9bj6eXCA_JPpzVbKH';
 // السيرفر الرئيسي (سجل الشركات والسيرفرات) — كل شركة تُوجَّه لسيرفرها من خلاله
@@ -26943,6 +26943,109 @@ try{const _rhJE2=posReceiptHtml;posReceiptHtml=function(inv){let h=_rhJE2.apply(
 try{const _setJE=PAGES.settings;PAGES.settings=async function(){const r=await _setJE.apply(this,arguments);try{const c=$('#posx_set');if(c&&!$('#lt_on')){const L=loyCfg();const T=loyTiers();const anchor=$('#lx_part')?$('#lx_part').closest('label'):($('#lx_on')&&$('#lx_on').closest('label'));if(anchor)anchor.insertAdjacentHTML('afterend',`<div style="margin:8px 0;padding:8px;border:1px dashed var(--line);border-radius:10px"><label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" id="lt_on" style="width:auto" ${L.tiersOn?'checked':''}> 🏅 مستويات الولاء حسب مشتريات آخر 12 شهرًا (مضاعفة النقاط)</label><table style="font-size:12px;margin-top:6px"><tr><th>المستوى</th><th>من مشتريات</th><th>مضاعف النقاط</th></tr>${T.map((x,i)=>`<tr><td><input class="lt_n" value="${esc(x.n)}" style="width:130px"></td><td><input class="lt_min" type="number" value="${x.min}" style="width:110px"></td><td><input class="lt_x" type="number" step="0.1" value="${x.x}" style="width:80px"></td></tr>`).join('')}</table></div>`);}}catch(e){}return r;};}catch(e){}
 try{const _pxsJE=posxSave;posxSave=async function(){const on=$('#lt_on');const rows=[...document.querySelectorAll('.lt_n')].map((el,i)=>({n:el.value.trim()||('مستوى '+(i+1)),min:+document.querySelectorAll('.lt_min')[i].value||0,x:+document.querySelectorAll('.lt_x')[i].value||1}));await _pxsJE.apply(this,arguments);if(on){try{const X=Object.assign({},ST.posx);X.loy=Object.assign({},X.loy||{},{tiersOn:on.checked,tiers:rows});ST.posx=X;await kvSet('posx',X);}catch(e){}}};}catch(e){}
 try{const s=NAV.find(x=>x.grp=='🧾 المبيعات')||NAV.find(x=>/المبيعات/.test(x.grp));if(s&&!s.items.some(i=>i[0]=='warranty'))s.items.push(['warranty','الأجهزة والضمان والصيانة','🔌']);}catch(e){}
+
+
+
+/* ===== JF-1: 🏷️ standard job titles found in most companies + 🧰 ready permission templates for each one (Users section) —
+   «إضافة وظيفة» gets a library of ~50 common jobs grouped by department (management, finance, sales, POS, purchasing, warehouses, the
+   hypermarket fresh counters, HR, marketing & online store, logistics, IT & quality, governance) that can be added in one go, optionally
+   with their permission templates; «قالب الوظيفة» gets «قالب جاهز»: the template of the job (sections by the real menu, document stages
+   by level — entry / supervisor / accounts / manager — and warehouse rights) fills the screen to review before saving; nothing is saved
+   without the owner pressing save, and existing jobs / templates are never overwritten ===== */
+const JL_LV={entry:['create','submit'],sup:['create','submit','review'],acc:['accountReview'],mgr:['create','submit','review','accountReview','confirm'],view:[]};
+const JL_SELF=['dashboard','reminders','myhr','mycustody','myexpenses','followup'];
+const JOB_LIB=[
+ ['🏛️ الإدارة العليا',[
+  ['المدير العام',{all:true}],['نائب المدير العام',{all:true}],['المدير التنفيذي',{all:true}],
+  ['مدير العمليات',{s:['@المبيعات','@نقاط البيع','@المشتريات','@المخزون','@الشحن','opshub','staffload','storeops','dataq'],d:{'*':'sup'}}],
+  ['مدير الفرع',{s:['@نقاط البيع','sales','sreturns','receive','delivers','transfers','creqs','count','stockreport','branchorders','storeops','cyclecount','labels','pricecheck','staffplan','posreports','hr'],d:{POSCLOSE:'mgr',TRANSFER:'sup',CREQ:'sup',RECEIVE:'sup',ANNCOUNT:'sup',SALE:'sup',POSRETURN:'sup',ADJIN:'entry',ADJOUT:'entry'}}]]],
+ ['🧮 المالية والحسابات',[
+  ['المدير المالي',{s:['@الحسابات العامة','@الخزينة','@إدارة القبض','@إدارة الدفع','salesreports','purchreports','fifocost','custprofit','posprofit','webprofit','valuation','vat','zatca','fxhub','budget'],d:{'*':'mgr'}}],
+  ['رئيس الحسابات',{s:['@الحسابات العامة','@الخزينة','@إدارة القبض','@إدارة الدفع','vat','zatca','fifocost'],d:{SALE:'acc',PURCHASE:'acc',SRETURN:'acc',PRETURN:'acc',PAYREQ:'mgr',POSCLOSE:'acc',ADJIN:'acc',ADJOUT:'acc'}}],
+  ['محاسب',{s:['journals','ledger','statements','glreports','receipts','payments','payreq','customers','suppliers','settle','vat','costcenters'],d:{PAYREQ:'entry',SALE:'acc',PURCHASE:'acc'}}],
+  ['محاسب تكاليف',{s:['fifocost','foodcost','primecost','costcenters','ccreport','turnover','catmgmt','purchreports','priceconfig','pricelists'],d:{}}],
+  ['أمين الخزينة',{s:['treasury','cashmoves','cashreports','cashfc','receipts','payments','posday','dayclose'],d:{POSCLOSE:'sup',PAYREQ:'entry'}}],
+  ['مراجع داخلي',{s:['ledger','statements','glreports','finreports','auditlog','stockreport','count','posday','lossprev','dataq','review'],d:{'*':'acc'}}]]],
+ ['🧾 المبيعات',[
+  ['مدير المبيعات',{s:['@المبيعات','customers','receipts','rcreports','posreports'],d:{SALE:'mgr',SRETURN:'mgr',QUOTE:'mgr',DELIVER:'sup'}}],
+  ['مشرف مبيعات',{s:['sales','quotes','sreturns','customers','salesreports','repmon','reptargets','repvisits'],d:{SALE:'sup',SRETURN:'sup',QUOTE:'sup'}}],
+  ['مندوب مبيعات',{s:['sales','quotes','customers','repvisits','vanstock','repclose','repapp','receipts'],d:{SALE:'entry',QUOTE:'entry'}}],
+  ['محصّل',{s:['receipts','customers','rcreports'],d:{}}]]],
+ ['🛒 نقاط البيع',[
+  ['مدير نقاط البيع',{s:['@نقاط البيع'],d:{POSCLOSE:'mgr',POSRETURN:'mgr',POSOFFER:'mgr',PRICEDOC:'sup'}}],
+  ['مشرف الكاشير',{s:['pos','posinv','posreturns','posday','openday','dayclose','poscust','posreports','giftcards','wallet','labels','pricecheck','staffplan'],d:{POSCLOSE:'sup',POSRETURN:'sup'}}],
+  ['كاشير',{s:['pos','openday','poscust','pricecheck','giftcards'],d:{POSRETURN:'entry'}}],
+  ['مسؤول التسعير والعروض',{s:['salesprices','pricelists','priceconfig','pricereports','noprice','posoffers','posofferlog','labels','prices','pricechg','compprices','pricecheck'],d:{PRICEDOC:'sup',POSOFFER:'sup'}}]]],
+ ['📦 المشتريات والاستيراد',[
+  ['مدير المشتريات',{s:['@المشتريات','suppliers','payments','pyreports','products'],d:{QORDER:'mgr',PURCHASE:'mgr',PRETURN:'mgr',NIREQ:'mgr',PAYREQ:'sup'}}],
+  ['مسؤول مشتريات',{s:['porders','purchases','preturns','nireqs','reorder','lowprice','suppliers','supscore','purchreports'],d:{QORDER:'entry',PURCHASE:'entry',PRETURN:'entry',NIREQ:'entry'}}],
+  ['مسؤول الاستيراد',{s:['impship','fxhub','porders','purchases','suppliers','shipments'],d:{QORDER:'entry',PURCHASE:'entry'}}]]],
+ ['🗄️ المستودعات والمخزون',[
+  ['مدير المستودعات',{s:['@المخزون','reorder'],d:{RECEIVE:'mgr',DELIVER:'mgr',TRANSFER:'mgr',CREQ:'mgr',ADJIN:'sup',ADJOUT:'sup',ANNCOUNT:'mgr',MFG:'sup'}}],
+  ['أمين مستودع',{s:['receive','delivers','transfers','creqs','stockreport','batches','shelves','branchorders','count'],d:{RECEIVE:'entry',DELIVER:'entry',TRANSFER:'entry',CREQ:'entry',ANNCOUNT:'entry'}}],
+  ['مراقب مخزون',{s:['stockreport','invreports','turnover','batches','count','cyclecount','adjin','adjout','reorder','catmgmt'],d:{ADJIN:'entry',ADJOUT:'entry',ANNCOUNT:'sup'}}],
+  ['منسق الجرد',{s:['count','cyclecount','stockreport','shelves','storeops'],d:{ANNCOUNT:'entry'}}],
+  ['مسؤول الاستلام',{s:['receive','purchases','porders','batches','labels','qcfood'],d:{RECEIVE:'entry'}}]]],
+ ['🥩 أقسام الهايبر والطازج',[
+  ['مدير قسم',{s:['catmgmt','storeops','spaceplan','shelves','stockreport','creqs','transfers','labels','pricecheck','waste','cyclecount'],d:{CREQ:'sup',TRANSFER:'entry',ADJOUT:'entry'}}],
+  ['مشرف الأقسام الطازجة',{s:['butchery','waste','qcfood','batches','weighitems','scalest','lscales','labels','creqs','adjout','manufacture'],d:{CREQ:'sup',ADJOUT:'sup',MFG:'sup'}}],
+  ['جزار',{s:['butchery','weighitems','labels','waste'],d:{MFG:'entry',ADJOUT:'entry'}}],
+  ['سمّاك',{s:['weighitems','labels','waste','qcfood'],d:{ADJOUT:'entry'}}],
+  ['خبّاز',{s:['manufacture','recipebook','waste','prepfc','kreq'],d:{MFG:'entry'}}],
+  ['مسؤول الخضار والفاكهة',{s:['weighitems','labels','waste','receive','batches'],d:{RECEIVE:'entry',ADJOUT:'entry'}}],
+  ['باريستا / مشرف الكافيه',{s:['pos','kds','recipebook','soldout','waste','tableorders'],d:{POSRETURN:'entry'}}],
+  ['طاهٍ / مشرف المطبخ',{s:['kitchen','kds','recipebook','allergens','prepfc','soldout','waste','kreq','qcfood','foodcost'],d:{MFG:'entry'}}],
+  ['مرتب أرفف',{s:['storeops','shelves','pricecheck','labels'],d:{}}]]],
+ ['👔 الموارد البشرية',[
+  ['مدير الموارد البشرية',{s:['@الموارد البشرية','members'],d:{}}],
+  ['أخصائي موارد بشرية',{s:['hr','hrprov','hreval','staffload'],d:{}}],
+  ['مسؤول الرواتب',{s:['hr','hrprov','journals','payments'],d:{PAYREQ:'entry'}}]]],
+ ['🌐 التسويق والمتجر الإلكتروني وخدمة العملاء',[
+  ['مدير التسويق',{s:['@الموقع الإلكتروني','posoffers','loycamp','feedback','custprofit'],d:{POSOFFER:'sup'}}],
+  ['مسؤول المتجر الإلكتروني',{s:['websettings','webview','weborders','webcust','websegs','webnotify','webchat','webreviews','webcamp','webstats','ecomlink'],d:{SALE:'entry'}}],
+  ['خدمة العملاء',{s:['webchat','weborders','webcust','poscust','feedback','warranty','customers'],d:{}}]]],
+ ['🚚 اللوجستيك والتوصيل',[
+  ['مدير اللوجستيك',{s:['@الشحن واللوجستيك','delivery','dispatch','delivers'],d:{DELIVER:'mgr'}}],
+  ['منسق الشحن',{s:['shipments','trips','carriers','shipzones','weborders','dispatch'],d:{DELIVER:'entry'}}],
+  ['سائق توصيل',{s:['trips','dispatch','delivery'],d:{}}]]],
+ ['🛠️ التقنية والجودة والصيانة',[
+  ['مسؤول تقنية المعلومات',{s:['members','settings','devcenter','intehub','auditlog','import','wagw','dataq','aihub'],d:{}}],
+  ['مسؤول الجودة وسلامة الغذاء',{s:['qcfood','qms','batches','allergens','waste','recv'],d:{}}],
+  ['مسؤول الصيانة',{s:['famaint','fassets','wsjobs','warranty'],d:{}}]]],
+ ['🏛️ الحوكمة',[
+  ['أمين سر مجلس الإدارة',{s:['governance','valuation','finreports'],d:{}}],
+  ['عضو مجلس الإدارة',{s:['governance','valuation','finreports','dashboard'],d:{}}]]]];
+function jlFind(name){const n=normJob(name);for(const [g,L] of JOB_LIB)for(const [jn,t] of L)if(normJob(jn)==n)return {g,n:jn,t};for(const [g,L] of JOB_LIB)for(const [jn,t] of L){const a=normJob(jn);if(n.length>3&&(a.includes(n)||n.includes(a)))return {g,n:jn,t};}return null;}
+function jlBuild(t){const keys=new Set();NAV.forEach(g=>g.items.forEach(i=>keys.add(i[0])));if(t.all)return {sections:['*'],docs:allDocTypes().flatMap(([ty])=>DOC_STAGES.map(s=>({type:ty,stage:s[0]}))),wh:allDocTypes().flatMap(([ty])=>{const w=whStages(ty);return [w.source?{type:ty,stage:'source',branch:'*'}:null,w.target?{type:ty,stage:'target',branch:'*'}:null].filter(Boolean);})};
+ const sec=new Set(JL_SELF.filter(k=>keys.has(k)));(t.s||[]).forEach(k=>{if(k[0]=='@'){const g=NAV.find(x=>x.grp.includes(k.slice(1)));if(g)g.items.forEach(i=>sec.add(i[0]));}else if(keys.has(k))sec.add(k);});
+ const types=allDocTypes().map(x=>x[0]);const docs=[],wh=[];const D=t.d||{};types.forEach(ty=>{const lv=D[ty]||D['*'];if(!lv)return;(JL_LV[lv]||[]).forEach(st=>docs.push({type:ty,stage:st}));if(lv!='acc'&&lv!='view'){const w=whStages(ty);if(w.source)wh.push({type:ty,stage:'source',branch:'*'});if(w.target)wh.push({type:ty,stage:'target',branch:'*'});}});
+ return {sections:[...sec],docs,wh};}
+function jlDlg(){const have=new Set((window._pc.jobdefs||[]).map(j=>normJob(j.name)));openM(`<h3>📚 الوظائف الأساسية الجاهزة</h3><p class="muted" style="font-size:12px;margin:0 0 6px">اختر الوظائف المراد إضافتها إلى جدول الوظائف. الوظائف الموجودة لديك عليها ✔ ولن تتكرر.</p>
+ <div class="bar" style="margin-bottom:6px;gap:6px"><button class="btn o s" onclick="document.querySelectorAll('.jlck:not(:disabled)').forEach(c=>c.checked=true)">تحديد الكل</button><button class="btn o s" onclick="document.querySelectorAll('.jlck').forEach(c=>{if(!c.disabled)c.checked=false})">إلغاء التحديد</button><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="jl_tpl" style="width:auto" checked> إنشاء قالب الصلاحيات الجاهز لكل وظيفة</label></div>
+ <div style="max-height:55vh;overflow:auto;columns:2 260px">${JOB_LIB.map(([g,L],gi)=>`<div style="break-inside:avoid;margin-bottom:8px;padding:6px 8px;border:1px solid var(--line);border-radius:10px"><label style="font-weight:800"><input type="checkbox" style="width:auto" onchange="document.querySelectorAll('.jlg${gi}:not(:disabled)').forEach(c=>c.checked=this.checked)"> ${g}</label>${L.map(([n])=>{const h=have.has(normJob(n));return `<label style="display:block;margin:2px 0 0 0;font-size:13px"><input type="checkbox" class="jlck jlg${gi}" value="${esc(n)}" style="width:auto" ${h?'checked disabled':''}> ${esc(n)} ${h?'<span class="muted">✔ موجودة</span>':''}</label>`;}).join('')}</div>`).join('')}</div>
+ <div class="bar" style="margin-top:10px"><button class="btn g" onclick="jlAdd()">➕ إضافة المحدد</button><button class="btn o" onclick="closeM()">إلغاء</button></div>`);}
+async function jlAdd(){const sel=[...document.querySelectorAll('.jlck:checked:not(:disabled)')].map(c=>c.value);if(!sel.length)return toast('اختر وظيفة واحدة على الأقل');const tpl=$('#jl_tpl').checked;const J=window._pc.jobdefs=window._pc.jobdefs||[];window._pc.jobs=window._pc.jobs||{};let max=0;J.forEach(j=>{const m=(''+(j.code||'')).match(/(\d+)\s*$/);if(m)max=Math.max(max,+m[1]);});let a=0,t=0;
+ sel.forEach(n=>{if(J.some(j=>normJob(j.name)==normJob(n)))return;J.push({code:'J'+String(++max).padStart(3,'0'),name:n});a++;if(tpl&&!window._pc.jobs[n]){const f=jlFind(n);if(f){window._pc.jobs[n]=jlBuild(f.t);try{stampMeta(pcMeta('job',n),true);}catch(e){}t++;}}});
+ await permSave();closeM();toast('✅ أُضيفت '+a+' وظيفة'+(t?' و'+t+' قالب صلاحيات — راجعها من «قالب الوظيفة»':''));PAGES.members();}
+function jlApply(name){const f=JOB_LIB.flatMap(([g,L])=>L).find(x=>x[0]==name);if(!f)return;const T=jlBuild(f[1]);const all=T.sections.includes('*');const sa=$('#sg_all');if(sa){sa.checked=all;try{secAllToggle(all);}catch(e){}}
+ if(!all){document.querySelectorAll('.secg').forEach(c=>{c.checked=T.sections.includes(c.value);});document.querySelectorAll('.secgrp').forEach(gc=>{const box=gc.closest('.card');if(!box)return;const its=[...box.querySelectorAll('.secg')];gc.checked=its.length&&its.every(x=>x.checked);});}
+ allDocTypes().forEach(([t])=>{document.querySelectorAll('.jd_'+t).forEach(c=>c.checked=T.docs.some(d=>d.type==t&&d.stage==c.value));document.querySelectorAll('.jw_'+t).forEach(c=>c.checked=T.wh.some(w=>w.type==t&&w.stage==c.value));});
+ const m=$('#jl_msg');if(m)m.innerHTML=`✅ طُبّق قالب «${esc(name)}» على الشاشة: ${all?'كل الأقسام':T.sections.length+' قسم'} • ${T.docs.length} صلاحية سندات • ${T.wh.length} صلاحية مستودع — <b>راجع ثم اضغط «💾 حفظ قالب الوظيفة»</b>`;}
+try{const _mjJF=memJob;memJob=function(){const r=_mjJF.apply(this,arguments);try{const job=window._memJob||jobDefNames()[0]||'';if(!job)return r;const f=jlFind(job);const first=document.querySelector('#body .card');if(first&&!$('#jl_card'))first.insertAdjacentHTML('afterend',`<div class="card" id="jl_card" style="border:1px dashed var(--p)"><b>🧩 قالب جاهز للوظيفة</b><div class="bar" style="margin-top:6px;gap:6px;flex-wrap:wrap"><select id="jl_sel" style="flex:1;min-width:220px">${JOB_LIB.map(([g,L])=>`<optgroup label="${esc(g)}">${L.map(([n])=>`<option ${f&&f.n==n?'selected':''}>${esc(n)}</option>`).join('')}</optgroup>`).join('')}</select><button class="btn g" onclick="jlApply($('#jl_sel').value)">⚡ تطبيق على الشاشة</button></div><div id="jl_msg" class="muted" style="font-size:12px;margin-top:6px">${f?'الأقرب لوظيفة «'+esc(job)+'»: <b>'+esc(f.n)+'</b> — اضغط «تطبيق» لتعبئة الأقسام والسندات والمستودعات حسب مهام الوظيفة ثم راجعها واحفظ.':'اختر القالب الأقرب لهذه الوظيفة ثم طبّقه وراجعه قبل الحفظ.'}</div></div>`);}catch(e){console.warn('jl',e);}return r;};}catch(e){}
+try{const _mjrJF=memJobReg;memJobReg=function(){const r=_mjrJF.apply(this,arguments);try{const c=document.querySelector('#body .card .bar');if(c&&!$('#jl_btn'))c.insertAdjacentHTML('beforeend',`<button class="btn g" id="jl_btn" onclick="jlDlg()">📚 الوظائف الأساسية الجاهزة</button>`);
+ const rows=document.querySelectorAll('#body table tr');rows.forEach((tr,i)=>{if(!i){if(!tr.querySelector('.jlh'))tr.insertAdjacentHTML('beforeend','<th class="jlh">قالب الصلاحيات</th>');return;}const inp=tr.querySelectorAll('input')[1];if(!inp||tr.querySelector('.jlc'))return;const n=inp.value;const has=!!(window._pc.jobs||{})[n];tr.insertAdjacentHTML('beforeend',`<td class="jlc">${has?`<a href="#" onclick="window._memJob='${esc(n)}';memGo('job');return false">✅ موجود</a>`:`<a href="#" onclick="jlMake('${esc(n)}');return false">⚡ إنشاء${jlFind(n)?' (جاهز)':''}</a>`}</td>`);});}catch(e){}return r;};}catch(e){}
+async function jlMake(n){window._pc.jobs=window._pc.jobs||{};if(!window._pc.jobs[n]){const f=jlFind(n);window._pc.jobs[n]=f?jlBuild(f.t):{sections:[],docs:[],wh:[]};try{stampMeta(pcMeta('job',n),true);}catch(e){}await permSave();}window._memJob=n;memGo('job');toast('🧰 راجع قالب «'+n+'» ثم احفظ');}
+
+/* ===== JF-2: 📊 Users section overview — at the top of «المستخدمون»: users, active, online now, jobs and templates, with the gaps to fix
+   (users without a job, a job without a permission template, non-managers who see every section, users without a phone), each linked ===== */
+try{const _mhJF=memHome;memHome=function(){const r=_mhJF.apply(this,arguments);try{if($('#mu_dash'))return r;const U=window._users||[];const sm=window._staffMap||{};const on=window._online||{};const J=window._pc.jobs||{};const D=window._pc.jobdefs||[];
+ const noJob=U.filter(u=>u.role!='owner'&&!(sm[u.username]||{}).job);const noTpl=D.filter(j=>!J[j.name]);const wide=U.filter(u=>!['owner','manager'].includes(u.role)&&(((window._pc.sections||{})[u.username]||[]).includes('*')||(J[(sm[u.username]||{}).job]||{}).sections&&J[(sm[u.username]||{}).job].sections.includes('*')));const noPh=U.filter(u=>!(sm[u.username]||{}).phone);
+ const byJob={};U.forEach(u=>{const j=(sm[u.username]||{}).job||'— بدون وظيفة';byJob[j]=(byJob[j]||0)+1;});
+ const w=(ico,t,n,v)=>n?`<div class="bar" style="justify-content:space-between;border-bottom:1px solid var(--bg2);padding:4px 0"><span>${ico} ${t}</span><a href="#" onclick="memGo('${v}');return false"><b>${n}</b> ←</a></div>`:'';
+ const html=`<div class="card" id="mu_dash"><div class="cards" style="margin:0">${kpi('👥 المستخدمون',U.length)}${kpi('✅ نشطون',U.filter(u=>u.active).length)}${kpi('🟢 متصلون الآن',U.filter(u=>on[u.username]).length)}${kpi('🏷️ الوظائف',D.length)}${kpi('🧰 قوالب الصلاحيات',Object.keys(J).length)}</div>
+ ${(noJob.length||noTpl.length||wide.length||noPh.length)?`<div style="margin-top:8px"><b>⚠️ نقاط تحتاج مراجعة</b>${w('👤','مستخدمون بدون وظيفة',noJob.length,'add')}${w('🧰','وظائف بدون قالب صلاحيات',noTpl.length,'jobsreg')}${w('🔓','مستخدمون (غير المدير) يرون كل الأقسام',wide.length,'review')}${w('📵','مستخدمون بدون رقم جوال (لا تصلهم الإشعارات)',noPh.length,'add')}</div>`:'<div class="ok" style="margin-top:6px">✅ كل المستخدمين مرتبطون بوظائف لها قوالب صلاحيات</div>'}
+ <details style="margin-top:6px"><summary class="muted" style="cursor:pointer">توزيع المستخدمين على الوظائف</summary><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${Object.entries(byJob).sort((a,b)=>b[1]-a[1]).map(([j,n])=>`<span class="pill">${esc(j)}: <b>${n}</b></span>`).join('')}</div></details></div>`;
+ const first=document.querySelector('#body .card');if(first)first.insertAdjacentHTML('afterend',html);}catch(e){console.warn('mu',e);}return r;};}catch(e){}
 
 </script>
 </body>
